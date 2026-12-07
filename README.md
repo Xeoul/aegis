@@ -1,17 +1,29 @@
+<div align="center">
+
 # Aegis-JIT
+
+**Just-in-time access with zero standing privilege.**
 
 [![CI](https://github.com/Xeoul/aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/Xeoul/aegis/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Xeoul/aegis/actions/workflows/codeql.yml/badge.svg)](https://github.com/Xeoul/aegis/actions/workflows/codeql.yml)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Cedar](https://img.shields.io/badge/Policy-Cedar-FF9900)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**A Just-In-Time access platform with zero standing privilege.** Employees hold no standing
-access. When they need something, they ask in plain English. An LLM parses the request, a
-Cedar policy engine decides it using attributes, high-risk requests go to an independent
-approver, and approved grants become short-lived AWS credentials scoped to exactly what was
-approved. Access expires on its own, every step is written to a tamper-evident audit trail,
-and detection rules flag abuse.
+[**Live demo**](https://xeoul.github.io/aegis/) · [Case study](https://xeoul.github.io/projects/aegis/) · [Docs](docs/DESIGN.md) · [Threat model](docs/THREAT_MODEL.md)
 
-**▶ Live demo: [xeoul.github.io/aegis](https://xeoul.github.io/aegis/)**. Nothing to install. It runs this
-exact code, including the Cedar policy engine, in your browser. See [how the demo works](docs/DESIGN.md#live-demo).
+</div>
+
+Employees hold no standing access. When they need something, they ask in plain English. An
+LLM parses the request, a Cedar policy engine decides it using attributes, high-risk requests
+go to an independent approver, and approved grants become short-lived AWS credentials scoped
+to exactly what was approved. Access expires on its own, every step is written to a
+tamper-evident audit trail, and detection rules flag abuse.
+
+> [!TIP]
+> **Try it in your browser. There's nothing to install.** The [live demo](https://xeoul.github.io/aegis/)
+> runs this exact code, including the Cedar policy engine. See [how the demo works](docs/DESIGN.md#live-demo).
 
 ![A tour of the live demo: a plain-English request, MFA step-up, approval, a denial with reasons, prompt-injection flagging, audit truncation caught by a signed checkpoint, SCIM offboarding and a what-if policy question](docs/img/demo.gif)
 
