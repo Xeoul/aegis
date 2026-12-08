@@ -116,12 +116,61 @@ SCENARIO = textwrap.dedent(
 )
 
 
-def test_demo_bridge_runs_the_app_end_to_end(tmp_path):
+# The page's "Sign in with Auth0" mode: the page passes the IdP's settings and key set in, and
+# Aegis verifies the IdP's tokens. A local RSA key plays Auth0 here.
+OIDC_SCENARIO = textwrap.dedent(
+    """
+    import asyncio, json, os, sys, time
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": "k1", "use": "sig"}
+    ISSUER, AMR = "https://tenant.example.auth0.com/", "https://aegis-jit/amr"
+    os.environ["AEGIS_DEMO_OIDC"] = json.dumps({"issuer": ISSUER, "client_id": "spa", "audience": "aegis-jit",
+                                                "amr_claim": AMR, "jwks": {"keys": [jwk]}})
+    sys.path[:0] = [ROOT, ROOT + "/demo"]
+    import bridge
+
+    def token(email, mfa=False, signer=key, **extra):
+        now = int(time.time())
+        claims = {"iss": ISSUER, "aud": ["aegis-jit", ISSUER + "userinfo"], "email": email, "sub": "auth0|1",
+                  "iat": now, "exp": now + 3600, **extra}
+        if mfa:
+            claims[AMR] = ["pwd", "otp", "mfa"]
+        return jwt.encode(claims, signer, algorithm="RS256", headers={"kid": "k1"})
+
+    async def api(method, path, tok=None, body=None):
+        r = json.loads(await bridge.call(method, path, tok, json.dumps(body) if body is not None else None))
+        return r["status"], r["body"]
+
+    async def main():
+        bob = "bob.martinez@aegis.example"
+        status, me = await api("GET", "/me", token(bob))
+        assert status == 200 and me["email"] == bob, me
+        # The stand-in issuer is off, and tokens that aren't the IdP's are refused.
+        assert (await api("POST", "/auth/dev-token", body={"email": bob}))[0] == 404
+        other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        assert (await api("GET", "/me", token(bob, signer=other)))[0] == 401
+        assert (await api("GET", "/me", token(bob, iss="https://evil.example/")))[0] == 401
+        # Step-up: restricted access needs the IdP's MFA claim.
+        ask = {"request_text": "Need admin on prod-k8s-cluster for 2 hours to roll back a bad deploy"}
+        status, body = await api("POST", "/request-access", token(bob), ask)
+        assert status == 401 and body["detail"]["error"] == "insufficient_user_authentication", body
+        status, body = await api("POST", "/request-access", token(bob, mfa=True), ask)
+        assert status == 200 and body["status"] == "PENDING_APPROVAL", body
+        print("ok")
+
+    asyncio.run(main())
+    """
+)
+
+
+def _run(scenario: str, tmp_path: Path) -> None:
     env = {**os.environ, "AEGIS_DATABASE_URL": f"sqlite:///{tmp_path}/demo.db", "PYTHONPATH": str(ROOT)}
     for key in ("AEGIS_LLM_MODE", "AEGIS_SCHEDULER_ENABLED", "AEGIS_AUDIT_KEY", "AEGIS_AUTH_MODE", "AEGIS_SCIM_TOKEN"):
         env.pop(key, None)
     result = subprocess.run(
-        [sys.executable, "-c", f"ROOT = {str(ROOT)!r}\n" + SCENARIO],
+        [sys.executable, "-c", f"ROOT = {str(ROOT)!r}\n" + scenario],
         env=env,
         capture_output=True,
         text=True,
@@ -129,3 +178,11 @@ def test_demo_bridge_runs_the_app_end_to_end(tmp_path):
     )
     assert result.returncode == 0, result.stderr[-3000:]
     assert result.stdout.strip().endswith("ok")
+
+
+def test_demo_bridge_runs_the_app_end_to_end(tmp_path):
+    _run(SCENARIO, tmp_path)
+
+
+def test_demo_bridge_signs_in_through_an_identity_provider(tmp_path):
+    _run(OIDC_SCENARIO, tmp_path)

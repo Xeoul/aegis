@@ -23,7 +23,8 @@ tamper-evident audit trail, and detection rules flag abuse.
 
 > [!TIP]
 > **Try it in your browser. There's nothing to install.** The [live demo](https://xeoul.github.io/aegis/)
-> runs this exact code, including the Cedar policy engine. See [how the demo works](docs/DESIGN.md#live-demo).
+> runs this exact code, including the Cedar policy engine. Switch **Sign-in** to **Auth0** to sign in
+> as each person through a real Auth0 tenant, with MFA on step-up. See [how the demo works](docs/DESIGN.md#live-demo).
 
 ![A tour of the live demo: a plain-English request, MFA step-up, approval, a denial with reasons, prompt-injection flagging, audit truncation caught by a signed checkpoint, SCIM offboarding and a what-if policy question](docs/img/demo.gif)
 

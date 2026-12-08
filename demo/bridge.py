@@ -17,6 +17,13 @@ network in between. Three things are swapped for the browser:
   policies, schema and decisions are the real ones.
 
 It also adds a demo clock (:func:`advance`) so expiry can be shown without waiting hours.
+
+**Signing in.** By default Aegis's stand-in issuer (``AEGIS_AUTH_MODE=dev``) lets the page sign
+in as anyone. When the page sets ``AEGIS_DEMO_OIDC`` before importing this module, Aegis runs in
+``oidc`` mode against that identity provider (Auth0 on the live site) instead: people sign in
+there, with its MFA for step-up, and Aegis verifies the RS256 tokens as on a server. The one
+swap is where the signing keys come from: the page fetches the IdP's JWKS and passes it in,
+because Python in the browser can't open its own HTTP connections.
 """
 
 import base64
@@ -33,10 +40,20 @@ import types
 # Settings are read once, on import, so these come first.
 # (The database path can be overridden, for the tests.)
 os.environ.setdefault("AEGIS_DATABASE_URL", "sqlite:////tmp/aegis-demo.db")
+# {"issuer", "client_id", "audience", "amr_claim", "jwks"}, or unset for the stand-in issuer.
+OIDC = json.loads(os.environ.get("AEGIS_DEMO_OIDC") or "null")
+if OIDC:
+    os.environ.update(
+        AEGIS_OIDC_ISSUER=OIDC["issuer"],
+        AEGIS_OIDC_JWKS_URL=OIDC["issuer"].rstrip("/") + "/.well-known/jwks.json",
+        AEGIS_OIDC_CLIENT_ID=OIDC["client_id"],
+        AEGIS_OIDC_AUDIENCE=OIDC["audience"],
+        AEGIS_OIDC_AMR_CLAIM=OIDC.get("amr_claim", "amr"),
+    )
 os.environ.update(
     AEGIS_LLM_MODE="heuristic",
     AEGIS_SCHEDULER_ENABLED="false",
-    AEGIS_AUTH_MODE="dev",
+    AEGIS_AUTH_MODE="oidc" if OIDC else "dev",
     AEGIS_LOG_LEVEL="WARNING",
     # A fresh key per page load: the demo's audit chain is real, just short-lived.
     AEGIS_AUDIT_KEY=secrets.token_hex(32),
@@ -147,7 +164,7 @@ except ImportError:
     _cedarpy.is_authorized = is_authorized
     sys.modules["cedarpy"] = _cedarpy
 
-import anyio.to_thread
+import anyio.to_thread  # noqa: E402
 
 
 async def _run_inline(func, *args, **_kwargs):
@@ -186,6 +203,24 @@ import seed_data  # noqa: E402
 from app import checkpoints, scheduler  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
+
+if OIDC:
+    from app import auth
+
+    class _PageJwks:
+        """``PyJWKClient``'s one method, from the key set the page fetched. Tokens are still
+        checked in full by app.auth: signature, algorithm, issuer, audience and expiry."""
+
+        keys = jwt.PyJWKSet.from_dict(OIDC["jwks"])
+
+        def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK:
+            kid = jwt.get_unverified_header(token).get("kid")
+            for key in self.keys.keys:
+                if key.key_id == kid:
+                    return key
+            raise jwt.PyJWKClientError(f"No signing key with kid {kid!r}")
+
+    auth._jwks_client = _PageJwks  # type: ignore[assignment]
 
 
 def reset() -> None:

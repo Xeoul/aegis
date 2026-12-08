@@ -86,6 +86,13 @@ a { color: var(--accent); }
 
 .lede { font-size: 17px; max-width: 760px; margin: 8px 0; }
 .note { color: var(--ink-soft); font-size: 14px; max-width: 760px; margin: 0 0 20px; }
+.idp-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 20px; font-size: 14px; color: var(--ink-soft); }
+.idp-switch a { padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; color: inherit; }
+.idp-switch a[aria-current="page"] { border-color: var(--accent); background: var(--accent-tint); color: var(--ink); }
+.auth0-signin { margin-top: 10px; }
+.authenticator { font-size: 13px; }
+.auth0-signin > p { margin: 0; font-size: 14px; }
+.authenticator code:not(.otp) { font-family: var(--mono); font-size: 13px; }
 
 .boot {
   display: flex;
