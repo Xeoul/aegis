@@ -39,7 +39,7 @@ tamper-evident audit trail, and detection rules flag abuse.
 | **SCIM 2.0 provisioning** | Okta / Entra ID drive the user lifecycle over [`/scim/v2`](docs/DESIGN.md#scim-provisioning); offboarding in the IdP revokes access at once |
 | **Break-glass** | Emergency access capped at 1h, alerted, and reviewed afterwards |
 | **MFA step-up** | Restricted access, break-glass and approvals need a recent second factor ([RFC 9470](docs/DESIGN.md#mfa-step-up)); IdP `amr`/`acr` or built-in TOTP |
-| **Federated identity** | OIDC/JWKS token validation (RS256/ES256), PKCE sign-in, and a [Keycloak realm](deploy/keycloak) exercised end to end in CI |
+| **Federated identity** | OIDC/JWKS token validation (RS256/ES256), PKCE sign-in, a [Keycloak realm](deploy/keycloak) exercised end to end in CI, and [Auth0 set up as code](docs/DEPLOY.md#optional-auth0-as-the-identity-provider) with MFA step-up |
 | **Tamper-evident audit** | HMAC hash-chained log, plus Ed25519-signed checkpoints outside the database that catch truncation |
 | **Detection and response** | 6 detection rules, alert triage, OCSF-style SIEM export |
 | **Access certification** | Recertification campaigns (unreviewed access is revoked at the deadline) and an access review report with control-effectiveness checks (JSON/CSV) |
@@ -165,8 +165,9 @@ app/
   routers/         HTTP endpoints
   static/          Dashboard (vanilla JS, strict CSP)
 policies/          Cedar schema, policies, role attributes, policy test cases
-scripts/           LocalStack bootstrap, Keycloak end-to-end check
+scripts/           LocalStack bootstrap, Keycloak end-to-end check, Auth0 tenant setup
 deploy/keycloak/   Keycloak realm: demo people, PKCE client, password + TOTP flow
+deploy/auth0/      Auth0 post-login Action: email claim, MFA on step-up
 tests/             186 tests: authz matrix, adversarial LLM, moto-backed AWS, tamper detection
 ```
 

@@ -86,7 +86,9 @@ Where the second factor comes from ([`mfa.py`](../app/mfa.py)):
 - **OIDC mode:** the IdP does MFA. A token counts when its `amr` claim
   ([RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)) names a second factor (`mfa`, `otp`,
   `hwk`, `swk`, `fido`, ...) or its `acr` is listed in `AEGIS_OIDC_MFA_ACR`, and `auth_time`
-  is within `AEGIS_MFA_MAX_AGE_MINUTES` (default 15).
+  (or `iat`, when there's no `auth_time`) is within `AEGIS_MFA_MAX_AGE_MINUTES` (default 15).
+  IdPs that reserve `amr` in access tokens can put it under another claim, named by
+  `AEGIS_OIDC_AMR_CLAIM` (Auth0 does; see [DEPLOY.md](DEPLOY.md#optional-auth0-as-the-identity-provider)).
 - **Dev mode:** the stand-in issuer has its own TOTP authenticator
   ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), checked against the RFC's test vectors).
   `POST /auth/mfa/enroll` returns a secret and `otpauth://` URI; `POST /auth/step-up {code}`
@@ -357,6 +359,7 @@ before review are counted as `ended`. Every step is in the audit chain
 | `AEGIS_AUDIT_KEY` | insecure dev key, with a warning. **Set this in any real deployment.** |
 | `AEGIS_MFA_MAX_AGE_MINUTES` | `15` (how recent a second factor must be for step-up actions) |
 | `AEGIS_OIDC_MFA_ACR` | unset (comma-separated IdP `acr` values that count as MFA; `amr` values like `mfa` and `otp` always do) |
+| `AEGIS_OIDC_AMR_CLAIM` | `amr` (the claim holding authentication methods; Auth0: `https://aegis-jit/amr`) |
 | `AEGIS_CHECKPOINT_KEY` | derived from the audit key, with a warning. Base64 Ed25519 seed (32 bytes); **set this in any real deployment** |
 | `AEGIS_CHECKPOINT_FILE`, `AEGIS_CHECKPOINT_INTERVAL_MINUTES` | `./audit-checkpoints.jsonl`, `15` |
 | `AEGIS_RATE_LIMITS` | `true` |

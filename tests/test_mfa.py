@@ -171,6 +171,23 @@ def test_oidc_claims_count_as_mfa(monkeypatch):
     assert not mfa.is_fresh({"amr": ["otp"], "auth_time": recent - 3600}, now)
 
 
+def test_oidc_namespaced_amr_claim(monkeypatch):
+    """Auth0 reserves amr in access tokens; its login Action puts it under a namespaced claim."""
+    claim = "https://aegis-jit/amr"
+    oidc = dataclasses.replace(
+        settings, auth_mode="oidc", oidc_issuer="https://idp/", oidc_jwks_url="https://idp/jwks", oidc_amr_claim=claim
+    )
+    monkeypatch.setattr(mfa, "settings", oidc)
+    now = utcnow()
+    issued = int(now.replace(tzinfo=UTC).timestamp()) - 60
+    # Auth0 access tokens have no auth_time; iat (issued right after the second factor) stands in.
+    assert mfa.is_fresh({claim: ["pwd", "otp", "mfa"], "iat": issued}, now)
+    assert not mfa.is_fresh({claim: ["pwd"], "iat": issued}, now)
+    assert not mfa.is_fresh({claim: ["mfa"], "iat": issued - 3600}, now)
+    # Only the configured claim counts, so a plain "amr" can't stand in for it.
+    assert not mfa.is_fresh({"amr": ["mfa"], "iat": issued}, now)
+
+
 def test_mfa_endpoints_disabled_in_oidc_mode(client, auth, monkeypatch):
     headers = auth(ALICE, mfa=False)
     monkeypatch.setattr("app.config.settings", type("S", (), {"auth_mode": "oidc"})())

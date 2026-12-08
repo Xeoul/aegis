@@ -109,7 +109,11 @@ def meta() -> dict[str, object]:
         "demo_reset_minutes": settings.demo_reset_minutes if settings.demo_mode else None,
         "next_reset_at": next_reset.isoformat() if next_reset else None,
         "scim": bool(os.getenv("AEGIS_SCIM_TOKEN")),
-        "oidc": {"issuer": settings.oidc_issuer, "client_id": settings.oidc_client_id}
+        "oidc": {
+            "issuer": settings.oidc_issuer,
+            "client_id": settings.oidc_client_id,
+            "audience": settings.oidc_audience,
+        }
         if settings.auth_mode == "oidc"
         else None,
     }

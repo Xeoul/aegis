@@ -80,6 +80,41 @@ The realm is for local demos only: the passwords, the authenticator key and the 
 login (`admin` / `admin`) are all public. The same flow runs in CI on every push (the `oidc`
 job).
 
+## Optional: Auth0 as the identity provider
+
+Aegis works with a hosted IdP too. [`scripts/auth0_setup.py`](../scripts/auth0_setup.py) sets up
+an Auth0 tenant (the free plan is enough) through the Management API, and is safe to re-run:
+
+- the **Aegis-JIT API** (audience `aegis-jit`), so access tokens are RS256 JWTs Aegis can verify;
+- the **Aegis-JIT Dashboard** application: a public single-page client, authorization code
+  flow with PKCE, no secret;
+- a **post-login Action** ([`deploy/auth0/post-login.js`](../deploy/auth0/post-login.js)) that
+  adds the verified `email` claim Aegis matches people by, and handles step-up (below);
+- **OTP MFA** (authenticator apps), and sign-ups turned off, so only provisioned people can
+  sign in;
+- with `--demo-users`, the ten demo people, password `Aegis-demo-2026`, with the same shared
+  authenticator key as the Keycloak realm already enrolled. Demo tenants only.
+
+In the Auth0 dashboard, create a *Machine to Machine* application authorized for the *Auth0
+Management API*, then:
+
+```bash
+export AUTH0_DOMAIN=your-tenant.us.auth0.com
+export AUTH0_MGMT_CLIENT_ID=... AUTH0_MGMT_CLIENT_SECRET=...
+python scripts/auth0_setup.py --callback http://localhost:8000/ui/ --demo-users
+```
+
+It prints the settings to start Aegis with (`AEGIS_AUTH_MODE=oidc`, the issuer, JWKS URL,
+client ID, audience and `AEGIS_OIDC_AMR_CLAIM`).
+
+**Step-up with Auth0.** When Aegis asks for a fresh second factor, the dashboard signs in again
+with `acr_values=urn:aegis:acr:mfa`. The Action sees that value, requires MFA for that login,
+and records it in the access token. Auth0 doesn't let Actions set `amr` in access tokens, so
+it goes under `https://aegis-jit/amr`, and `AEGIS_OIDC_AMR_CLAIM` tells Aegis to read it there.
+The claim is only set alongside `api.multifactor.enable`, and Auth0 issues no token unless the
+second factor succeeds. Auth0 access tokens carry no `auth_time`, so Aegis uses `iat`: with
+`prompt=login` and `max_age=0` the token is issued right after the second factor.
+
 ## Moving from demo to production
 
 The demo settings are deliberate. A real deployment would differ like this:
