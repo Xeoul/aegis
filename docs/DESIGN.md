@@ -387,6 +387,21 @@ For the browser, `bridge.py` changes a few things:
 
 Everything lives in a SQLite file in the page's memory and resets on reload.
 
+**Two ways to sign in.** By default the page uses the stand-in issuer (`dev` mode), so you can
+switch between people freely. **Sign-in: Auth0** (`?idp=auth0`) runs Aegis in `oidc` mode
+against a real Auth0 tenant, set up by `scripts/auth0_setup.py` with the same fictional people
+(see [DEPLOY.md](DEPLOY.md#optional-auth0-as-the-identity-provider)):
+
+- Each person signs in at Auth0 in a pop-up: authorization code flow with PKCE, with
+  `prompt=login` so switching people really switches. `callback.html` hands the code back to
+  the page, which redeems it. The page shows the public demo password.
+- Step-up goes to Auth0 with `acr_values=urn:aegis:acr:mfa`. Auth0 asks for the code from the
+  person's authenticator (the page shows it, from the shared demo key), and Aegis checks the
+  MFA claim in the new token.
+- Aegis verifies Auth0's RS256 tokens as a server would. The one difference: Python in the
+  browser can't fetch the JWKS itself, so the page fetches it and passes it to `bridge.py`.
+- The demo clock can't skip ahead in this mode: Auth0's tokens carry real timestamps.
+
 ```bash
 demo/build.sh                       # builds _site/: the page, the source it runs, the wheels it installs
 python -m http.server -d _site      # then open http://localhost:8000

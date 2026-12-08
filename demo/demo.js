@@ -10,6 +10,19 @@ const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const PYODIDE_PACKAGES = ['pydantic', 'sqlalchemy', 'anyio', 'idna', 'typing-extensions', 'cryptography'];
 const SWEEP_MS = 60 * 1000; // the server's scheduler runs every minute too
 
+// "Sign in with Auth0" mode (?idp=auth0): Aegis runs in oidc mode and people sign in at a real
+// Auth0 tenant, set up by scripts/auth0_setup.py. Its people are the fictional demo ones, with
+// a public password and authenticator key, so anyone can try it. Public client: no secret.
+const AUTH0 = {
+    domain: 'dev-5s2qgpl2rhnuma86.us.auth0.com',
+    clientId: 'pHU8gpNdNjPWimcaWWdwMUyylOlho0FK',
+    audience: 'aegis-jit',
+    amrClaim: 'https://aegis-jit/amr',
+    password: 'Aegis-demo-2026',
+    totpSecret: 'MFSWO2LTFVSGK3LPFV2G65DQFVVWK6JB',
+};
+const USE_AUTH0 = new URLSearchParams(location.search).get('idp') === 'auth0';
+
 // Guided examples: who to sign in as, and what they ask for.
 const EXAMPLES = [
     { who: 'alice.chen', text: 'Read access to prod-db for 4 hours to debug a failing migration', note: 'Allowed straight away' },
@@ -119,6 +132,8 @@ async function rawCall(method, path, token, body) {
 }
 
 async function tokenFor(person) {
+    // With Auth0, only the person can sign in (see auth0SignIn); there's no token to mint here.
+    if (USE_AUTH0) return tokens.get(person.email) || null;
     if (!tokens.has(person.email)) {
         const res = await rawCall('POST', '/auth/dev-token', null, { email: person.email });
         tokens.set(person.email, res.body.access_token);
@@ -130,7 +145,16 @@ async function tokenFor(person) {
 // clock skips ahead the old one is refused - sign in again and retry, like a client would.
 function api(method, path, body) {
     const run = async () => {
-        let res = await rawCall(method, path, await tokenFor(current), body);
+        const person = current;
+        const token = await tokenFor(person);
+        if (USE_AUTH0 && !token) return { status: 401, body: { detail: `Sign in as ${person.name} with Auth0 first (above).` } };
+        let res = await rawCall(method, path, token, body);
+        if (USE_AUTH0 && res.status === 401 && !isChallenge(res)) {
+            // Expired or refused: only the person can sign in again.
+            tokens.delete(person.email);
+            if (person === current) signInAs(person.email);
+            return res;
+        }
         // A step-up challenge or a wrong code isn't an expired token: signing in again won't help.
         if (res.status === 401 && !isChallenge(res) && !path.startsWith('/auth/')) {
             tokens.delete(current.email);
@@ -178,6 +202,7 @@ async function withStepUp(run) {
 
 // Shows the person's authenticator app (simulated) and resolves true once they've stepped up.
 async function stepUp(message) {
+    if (USE_AUTH0) return auth0StepUp(message);
     const person = current;
     let note = null;
     if (!authenticators.has(person.email)) {
@@ -227,6 +252,127 @@ async function stepUp(message) {
     }
 }
 
+// ---------------------------------------------------------------- Auth0 sign-in
+
+// Authorization code flow with PKCE (RFC 7636) in a pop-up, so this page (and the Python
+// running in it) stays put. callback.html hands the code back; the page redeems it with the
+// verifier. prompt=login makes Auth0 ask every time, so switching people really switches.
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randomString = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
+function auth0SignIn(person, extra = {}) {
+    // Opened straight from the click: browsers block pop-ups opened after an await.
+    const popup = window.open('', 'aegis-auth0', 'popup,width=460,height=720');
+    if (!popup) return Promise.reject(new Error('The sign-in pop-up was blocked. Allow pop-ups for this page and try again.'));
+    const redirectUri = new URL('callback.html', location.href).href;
+    const verifier = randomString();
+    const state = randomString();
+    return new Promise((resolve, reject) => {
+        let finished = false;
+        const finish = (fn, value) => {
+            if (finished) return;
+            finished = true;
+            window.removeEventListener('message', onMessage);
+            clearInterval(watch);
+            fn(value);
+        };
+        const onMessage = async (e) => {
+            if (e.origin !== location.origin || !e.data || e.data.type !== 'aegis-auth0' || e.data.state !== state) return;
+            if (e.data.error) return finish(reject, new Error(e.data.error));
+            try {
+                const res = await fetch(`https://${AUTH0.domain}/oauth/token`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ grant_type: 'authorization_code', code: e.data.code, redirect_uri: redirectUri, client_id: AUTH0.clientId, code_verifier: verifier }),
+                });
+                const tokens = await res.json();
+                if (!res.ok) throw new Error(tokens.error_description || tokens.error || 'Token exchange failed');
+                finish(resolve, tokens.access_token);
+            } catch (err) {
+                finish(reject, err);
+            }
+        };
+        window.addEventListener('message', onMessage);
+        const watch = setInterval(() => { if (popup.closed) setTimeout(() => finish(reject, new Error('Sign-in cancelled')), 500); }, 500);
+        crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then((digest) => {
+            const params = new URLSearchParams({
+                response_type: 'code', client_id: AUTH0.clientId, redirect_uri: redirectUri, audience: AUTH0.audience,
+                scope: 'openid email profile', state, code_challenge: b64url(digest), code_challenge_method: 'S256',
+                prompt: 'login', login_hint: person.email, ...extra,
+            });
+            popup.location = `https://${AUTH0.domain}/authorize?${params}`;
+        });
+    });
+}
+
+// What a demo person types at Auth0. The password is the same for everyone; the code is from
+// the authenticator app every demo person has enrolled (the same key, on the real clock).
+function auth0Credentials(person, withCode) {
+    const rows = [h('span', { class: 'field-label' }, 'At Auth0, sign in with'),
+        h('span', null, 'Email ', h('code', null, person.email)),
+        h('span', null, 'Password ', h('code', null, AUTH0.password))];
+    let timer = null;
+    if (withCode) {
+        const code = h('code', { class: 'otp', 'aria-live': 'polite' });
+        const left = h('span', { class: 'muted' });
+        const tick = () => {
+            const c = bridge.totp(AUTH0.totpSecret);
+            code.textContent = `${c.slice(0, 3)} ${c.slice(3)}`;
+            left.textContent = `${person.name.split(' ')[0]}’s authenticator app · new code in ${30 - (new Date().getUTCSeconds() % 30)}s`;
+        };
+        tick();
+        timer = setInterval(tick, 1000);
+        rows.push(h('span', null, 'Code ', code), left);
+    }
+    return { box: h('div', { class: 'authenticator' }, ...rows), stop: () => clearInterval(timer) };
+}
+
+function auth0SignInCard(person) {
+    const creds = auth0Credentials(person, false);
+    const go = h('button', { type: 'button', class: 'primary', onclick: () => {
+        auth0SignIn(person).then((token) => {
+            tokens.set(person.email, token);
+            creds.stop();
+            toast(`${person.name} signed in through Auth0.`);
+            if (person === current) signInAs(person.email);
+        }).catch((err) => toast(err.message));
+    } }, `Sign in as ${person.name.split(' ')[0]} with Auth0`);
+    return h('div', { class: 'result auth0-signin' },
+        h('p', null, `Aegis is using Auth0 as its identity provider, so ${person.name.split(' ')[0]} signs in there. Aegis only ever sees the signed token.`),
+        creds.box, h('div', { class: 'stepup-actions' }, go));
+}
+
+// RFC 9470 with a real IdP: sign in again at Auth0, which asks for the second factor because
+// of acr_values; the new token carries it, and the request is retried.
+async function auth0StepUp(message) {
+    const person = current;
+    const creds = auth0Credentials(person, true);
+    let settle;
+    const done = new Promise((resolve) => { settle = resolve; });
+    const confirm = h('button', { type: 'button', class: 'primary', onclick: () => {
+        auth0SignIn(person, { acr_values: 'urn:aegis:acr:mfa', max_age: '0' }).then((token) => {
+            tokens.set(person.email, token);
+            toast(`${person.name} confirmed with a one-time code at Auth0. Retrying…`);
+            settle(true);
+        }).catch((err) => toast(err.message));
+    } }, 'Confirm with Auth0');
+    const cancel = h('button', { type: 'button', class: 'secondary', onclick: () => settle(false) }, 'Cancel');
+    const card = h('div', { class: 'result result-stepup' },
+        h('div', { class: 'result-head' }, h('span', { class: 'decision decision-stepup' }, 'STEP-UP'), h('span', { class: 'muted' }, '401 insufficient_user_authentication')),
+        h('p', null, message),
+        creds.box,
+        h('p', { class: 'meta' }, 'Auth0 asks for the password and then the code, because Aegis asked for MFA (acr_values). Its login Action records the second factor in the new token, and Aegis checks that it’s recent.'),
+        h('div', { class: 'stepup-actions' }, confirm, cancel));
+    $('result').replaceChildren(card);
+    card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    try {
+        return await awaitPerson(done);
+    } finally {
+        creds.stop();
+        if (card.isConnected) card.remove();
+    }
+}
+
 // ---------------------------------------------------------------- people
 
 function personById(id) {
@@ -248,7 +394,8 @@ function signInAs(email) {
     if (next !== current) $('result').replaceChildren();
     current = next;
     $('user').value = current.email;
-    $('who').textContent = describe(current);
+    $('who').replaceChildren(describe(current));
+    if (USE_AUTH0 && !tokens.has(current.email)) $('who').append(auth0SignInCard(current));
     return busy(refresh);
 }
 
@@ -732,6 +879,7 @@ function bootStep(text) {
 }
 
 async function boot() {
+    $(USE_AUTH0 ? 'idp-auth0' : 'idp-builtin').setAttribute('aria-current', 'page');
     bootStep('Loading Python…');
     const py = await loadPyodide({ indexURL: PYODIDE_URL });
 
@@ -758,6 +906,16 @@ async function boot() {
     }));
     py.runPython(`import sys; sys.path.insert(0, ${JSON.stringify(root)})`);
 
+    if (USE_AUTH0) {
+        bootStep('Fetching Auth0’s signing keys…');
+        // Python here can't make its own HTTP requests, so the page fetches the key set (JWKS)
+        // that Aegis verifies tokens against, and passes it in with the tenant's settings.
+        const jwks = await (await fetch(`https://${AUTH0.domain}/.well-known/jwks.json`)).json();
+        const oidc = { issuer: `https://${AUTH0.domain}/`, client_id: AUTH0.clientId, audience: AUTH0.audience, amr_claim: AUTH0.amrClaim, jwks };
+        py.globals.set('demo_oidc', JSON.stringify(oidc));
+        py.runPython("import os; os.environ['AEGIS_DEMO_OIDC'] = demo_oidc");
+    }
+
     bootStep('Seeding people and resources…');
     bridge = py.pyimport('bridge');
     loadPeople();
@@ -769,9 +927,16 @@ async function boot() {
         toast('An hour later. The scheduler’s sweep ran: expired grants were revoked.');
         await refresh();
     }));
+    if (USE_AUTH0) {
+        // Auth0's tokens carry real timestamps, so they'd look expired, and a second factor
+        // stale, on a clock that has skipped ahead.
+        $('advance').disabled = true;
+        $('advance').title = 'Off while signing in with Auth0: its tokens use the real clock';
+    }
     $('reset').addEventListener('click', () => busy(async () => {
         bridge.reset();
-        tokens.clear();
+        // Auth0 sessions outlive the demo's data: the same people are seeded again.
+        if (!USE_AUTH0) tokens.clear();
         authenticators.clear();
         lastScim = null;
         loadPeople();
