@@ -177,7 +177,8 @@ const redirectUri = () => `${location.origin}/ui/`;
 
 async function discovery() {
   if (!discovery.doc) {
-    const resp = await fetch(`${state.meta.oidc.issuer}/.well-known/openid-configuration`);
+    // Some issuers end in a slash (Auth0's does); discovery is relative to it either way.
+    const resp = await fetch(`${state.meta.oidc.issuer.replace(/\/$/, "")}/.well-known/openid-configuration`);
     if (!resp.ok) throw new Error(`Identity provider unreachable (${resp.status})`);
     discovery.doc = await resp.json();
   }
@@ -195,6 +196,8 @@ async function oidcLogin(extra = {}) {
     scope: "openid email profile", state: flow.state, nonce: flow.nonce,
     code_challenge: challenge, code_challenge_method: "S256", ...extra,
   });
+  // Auth0 and others issue a JWT access token only when the API (audience) is named.
+  if (state.meta.oidc.audience) params.set("audience", state.meta.oidc.audience);
   location.assign(`${authorization_endpoint}?${params}`);
 }
 
@@ -246,7 +249,8 @@ function oidcStepUp(message) {
           h("button", { class: "ghost", value: "cancel" }, "Cancel"))));
     dialog.addEventListener("close", () => {
       dialog.remove();
-      if (dialog.returnValue === "go") oidcLogin({ prompt: "login", max_age: "0" });
+      // acr_values asks the IdP for MFA (RFC 9470), the value Aegis's challenge names.
+      if (dialog.returnValue === "go") oidcLogin({ prompt: "login", max_age: "0", acr_values: "urn:aegis:acr:mfa" });
       resolve(false);
     });
     document.body.append(dialog);

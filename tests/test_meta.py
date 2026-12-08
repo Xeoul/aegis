@@ -32,7 +32,11 @@ def test_oidc_mode_publishes_client_settings_and_widens_csp(client, monkeypatch)
     )
     monkeypatch.setattr(main, "settings", oidc)
     body = client.get("/meta").json()
-    assert body["oidc"] == {"issuer": "https://idp.example:8443/realms/aegis", "client_id": "aegis-jit"}
+    assert body["oidc"] == {
+        "issuer": "https://idp.example:8443/realms/aegis",
+        "client_id": "aegis-jit",
+        "audience": "aegis-jit",
+    }
     assert "connect-src 'self' https://idp.example:8443;" in main._ui_csp()
     monkeypatch.setattr(main, "settings", settings)
     assert "connect-src 'self';" in main._ui_csp() and client.get("/meta").json()["oidc"] is None

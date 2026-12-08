@@ -10,8 +10,9 @@ Where the second factor comes from depends on the auth mode:
 
 * ``dev``: Aegis's stand-in issuer has its own TOTP authenticator (``/auth/mfa/enroll``,
   ``/auth/step-up``) and adds ``amr``, ``acr`` and ``auth_time`` to the token it issues.
-* ``oidc``: the IdP does MFA. Its token counts as MFA when ``amr`` names a second factor or
-  ``acr`` is one of ``AEGIS_OIDC_MFA_ACR``, and ``auth_time`` is recent.
+* ``oidc``: the IdP does MFA. Its token counts as MFA when ``amr`` (or the claim named by
+  ``AEGIS_OIDC_AMR_CLAIM``) names a second factor or ``acr`` is one of ``AEGIS_OIDC_MFA_ACR``,
+  and ``auth_time`` (or ``iat``) is recent.
 """
 
 import base64
@@ -82,7 +83,7 @@ def otpauth_uri(secret: str, account: str) -> str:
 
 def is_fresh(claims: dict[str, Any], now: datetime) -> bool:
     """Whether a verified token shows a second factor within ``AEGIS_MFA_MAX_AGE_MINUTES``."""
-    amr = claims.get("amr") or []
+    amr = claims.get(settings.oidc_amr_claim if settings.auth_mode == "oidc" else "amr") or []
     if isinstance(amr, str):
         amr = [amr]
     acr = claims.get("acr")

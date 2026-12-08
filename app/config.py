@@ -25,6 +25,9 @@ class Settings:
     oidc_jwks_url: str = field(default_factory=lambda: os.getenv("AEGIS_OIDC_JWKS_URL", ""))
     # The dashboard's public client at the IdP (authorization code flow with PKCE).
     oidc_client_id: str = field(default_factory=lambda: os.getenv("AEGIS_OIDC_CLIENT_ID", "aegis-jit"))
+    # The claim holding authentication methods (RFC 8176). Some IdPs reserve "amr" in access tokens
+    # and let a login hook add it under a namespaced name instead (Auth0: "https://aegis-jit/amr").
+    oidc_amr_claim: str = field(default_factory=lambda: os.getenv("AEGIS_OIDC_AMR_CLAIM", "amr"))
     # IdP "acr" values that count as multi-factor (amr values such as "mfa" or "otp" always do).
     oidc_mfa_acr: tuple[str, ...] = field(
         default_factory=lambda: tuple(v.strip() for v in os.getenv("AEGIS_OIDC_MFA_ACR", "").split(",") if v.strip())
