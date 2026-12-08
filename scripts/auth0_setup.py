@@ -91,8 +91,8 @@ def ensure_api(a0: Auth0) -> None:
     settings = {
         "name": API_NAME,
         "signing_alg": "RS256",
-        "token_lifetime": 3600,
-        "token_lifetime_for_web": 3600,
+        "token_lifetime": 3600,  # nosec B105 (seconds, not a password)
+        "token_lifetime_for_web": 3600,  # nosec B105
         "skip_consent_for_verifiable_first_party_clients": True,
         "allow_offline_access": False,
     }
@@ -108,7 +108,7 @@ def ensure_client(a0: Auth0, callbacks: list[str]) -> str:
     origins = sorted({f"{urllib.parse.urlsplit(c).scheme}://{urllib.parse.urlsplit(c).netloc}" for c in callbacks})
     settings = {
         "app_type": "spa",
-        "token_endpoint_auth_method": "none",
+        "token_endpoint_auth_method": "none",  # nosec B105 (public PKCE client: no secret)
         "grant_types": ["authorization_code"],
         "oidc_conformant": True,
         "jwt_configuration": {"alg": "RS256"},
@@ -194,7 +194,7 @@ def ensure_demo_users(a0: Auth0) -> None:
         path = f"/users/{urllib.parse.quote(user_id)}/authentication-methods"
         if not any(m.get("type") == "totp" for m in a0.get(path)):
             a0("POST", path, {"type": "totp", "name": "Demo authenticator", "totp_secret": DEMO_TOTP_SECRET})
-    print(f"Demo users: {len(USERS)}, password {DEMO_PASSWORD!r}, shared authenticator key {DEMO_TOTP_SECRET}")
+    print(f"Demo users: {len(USERS)}, with the demo password and authenticator key (see docs/DEPLOY.md)")
 
 
 def main() -> None:
