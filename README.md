@@ -169,7 +169,7 @@ policies/          Cedar schema, policies, role attributes, policy test cases
 scripts/           LocalStack bootstrap, Keycloak end-to-end check, Auth0 tenant setup
 deploy/keycloak/   Keycloak realm: demo people, PKCE client, password + TOTP flow
 deploy/auth0/      Auth0 post-login Action: email claim, MFA on step-up
-tests/             186 tests: authz matrix, adversarial LLM, moto-backed AWS, tamper detection
+tests/             188 tests: authz matrix, adversarial LLM, moto-backed AWS, tamper detection
 ```
 
 ## Development
