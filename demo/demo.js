@@ -749,7 +749,7 @@ async function renderAudit() {
         verifyResult.replaceChildren(icon(v.valid ? 'check' : 'x'), h('p', null, h('strong', null, v.valid ? 'Chain intact. ' : 'Tampering detected. '), v.valid
             ? `${v.entries_checked} entries checked${v.checkpoints_checked ? `, and ${v.checkpoints_checked} signed checkpoint${v.checkpoints_checked === 1 ? '' : 's'} still match` : ' (no signed checkpoint yet; one is made every minute)'}. Every hash matches its entry and the one before it.`
             : v.checkpoints_checked
-                ? `${v.reason}. The chain that’s left still verifies, but the signed checkpoint, kept outside the database, doesn’t.`
+                ? `${v.reason.charAt(0).toUpperCase()}${v.reason.slice(1)}. The chain that’s left still verifies, but the signed checkpoint, kept outside the database, doesn’t.`
                 : `Entry #${v.first_invalid_id}: ${v.reason}. Nobody with only database access can repair the chain without the key.`));
         await renderAuditRows(list, null, v);
         const entry = list.querySelector('.broken');
