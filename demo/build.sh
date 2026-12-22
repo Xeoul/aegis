@@ -9,7 +9,8 @@ out="${1:-_site}"
 
 rm -rf "$out"
 mkdir -p "$out/py" "$out/wheels"
-cp demo/index.html demo/demo.css demo/demo.js demo/bridge.py demo/callback.html demo/callback.js "$out/"
+cp demo/index.html demo/demo.css demo/demo.js demo/theme.js demo/bridge.py demo/callback.html demo/callback.js "$out/"
+cp -r demo/fonts "$out/"
 cp -r app policies seed_data.py "$out/py/"
 rm -rf "$out/py/app/static"  # the server's dashboard; the demo has its own page
 find "$out/py" -name '__pycache__' -type d -prune -exec rm -rf {} +

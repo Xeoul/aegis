@@ -130,8 +130,8 @@ except ImportError:
         if parts["type"] != "success":
             raise ValueError(_messages(parts["errors"]))
         static = {}
-        for i, text in enumerate(parts["policies"]):
-            converted = _cedar("policyToJson", text)
+        for i, source in enumerate(parts["policies"]):
+            converted = _cedar("policyToJson", source)
             if converted["type"] != "success":
                 raise ValueError(_messages(converted["errors"]))
             static[f"policy{i}"] = converted["json"]

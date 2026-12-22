@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="Live demo of Aegis-JIT: ask for temporary access in plain English and watch the real Cedar policy engine decide, route approvals, expire grants and keep a tamper-evident audit trail - running in your browser.">
     <!-- Pyodide (Python compiled to WebAssembly) comes from jsDelivr; everything else,
          including the Aegis source and its Python packages, is served from this site. -->
@@ -10,100 +10,174 @@
     <meta name="color-scheme" content="light dark">
     <title>Aegis-JIT live demo</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%234f46e5' d='M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Z'/%3E%3C/svg%3E">
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="demo.css">
     <script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js" integrity="sha384-90so5tCKvl0xs9agU29IMKlAVzhfzFX7QO//YxQkRhJG58bBZrFN+2ZTRB026X5X" crossorigin="anonymous" defer></script>
     <script src="demo.js" defer></script>
 </head>
 <body>
-    <header class="top">
-        <div class="brand">
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Z"/></svg>
-            <h1>Aegis<span>-JIT</span></h1>
-            <span class="tag">Live demo</span>
+    <svg class="sprite" aria-hidden="true">
+        <symbol id="i-shield" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Z"/></symbol>
+        <symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4z"/><path d="M8 9h8M8 12h5"/></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+        <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+        <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/></symbol>
+        <symbol id="i-review" viewBox="0 0 24 24"><path d="M6 4h12v16H6z"/><path d="m9 12 2 2 4-4"/></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1h-15zM10 21h4"/></symbol>
+        <symbol id="i-chain" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/></symbol>
+        <symbol id="i-scale" viewBox="0 0 24 24"><path d="M12 4v16M7 20h10M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/></symbol>
+        <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 19c.8-3.500 3-5 6.500-5s5.700 1.500 6.500 5M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .6 3 2 3.500 4.500"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+        <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path fill="currentColor" d="M12 3.500a8.500 8.500 0 0 1 0 17z"/></symbol>
+    </svg>
+
+    <div id="boot" class="boot">
+        <div class="boot-inner">
+            <p class="brand"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> Aegis<span>-JIT</span></p>
+            <p class="boot-title">Nobody keeps access they aren’t using.</p>
+            <p class="boot-lede">Ask for what you need in plain English. Aegis checks it against policy, brings in a second person when it’s risky, and takes the access back when time is up.</p>
+            <div class="boot-bar" id="boot-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <p class="boot-status" role="status" aria-live="polite" id="boot-step">Loading Python&hellip;</p>
+            <p class="boot-hint">This is the real Aegis server, starting up inside your browser. About 20 MB the first time, cached after that.</p>
+            <p class="boot-links"><a href="https://xeoul.github.io/projects/aegis/">Case study</a> <a href="https://github.com/Xeoul/aegis">Code</a></p>
         </div>
-        <nav class="top-links" aria-label="About this project">
-            <a href="https://xeoul.github.io/projects/aegis/">Case study</a>
-            <a href="https://github.com/Xeoul/aegis">Code <span aria-hidden="true">&nearr;</span></a>
-        </nav>
-    </header>
-
-    <div class="intro">
-        <p class="lede">Ask for temporary access in plain English. Aegis turns the request into a policy, decides it, sends risky access for a second person's approval, revokes grants when they expire, and records every step in a tamper-evident audit trail.</p>
-        <p class="note">This is the real Aegis API (FastAPI, SQLAlchemy and SQLite) running in your browser as Python compiled to WebAssembly. Everyone in it is fictional, nothing leaves this page except signing in with Auth0 (if you choose it below), and it starts over when you reload. Decisions come from the real Cedar policy engine, compiled to WebAssembly. Requests are read by Aegis's offline keyword parser here; the server version uses Claude.</p>
-        <p class="idp-switch">Sign-in:
-            <a href="./" id="idp-builtin">Built-in <span class="muted">(switch people freely)</span></a>
-            <a href="./?idp=auth0" id="idp-auth0">Auth0 <span class="muted">(real sign-in and MFA)</span></a>
-        </p>
     </div>
 
-    <div id="boot" class="boot" role="status" aria-live="polite">
-        <span class="spinner" aria-hidden="true"></span>
-        <span id="boot-step">Loading Python&hellip;</span>
-        <span class="boot-hint">About 20 MB the first time, cached after that.</span>
-    </div>
-
-    <main id="app" hidden>
-        <section class="panel" aria-labelledby="request-heading">
-            <h2 id="request-heading">Request access</h2>
-
-            <label class="field-label" for="user">Signed in as</label>
-            <select id="user"></select>
-            <p id="who" class="who"></p>
-
-            <form id="request-form">
-                <label class="field-label" for="request-text">What do you need, and why?</label>
-                <textarea id="request-text" rows="3" minlength="5" maxlength="2000" required placeholder="e.g. read access to prod-db for 4 hours to debug a failing migration"></textarea>
-                <label class="check">
-                    <input type="checkbox" id="break-glass">
-                    <span><strong>Break-glass.</strong> Emergency access that skips approval: capped at 1 hour and reviewed afterwards. The policy still applies.</span>
-                </label>
-                <button type="submit" class="primary">Submit request</button>
-            </form>
-
-            <div id="result" aria-live="polite"></div>
-
-            <div class="examples">
-                <p class="field-label" id="examples-label">Or try one of these</p>
-                <ul id="examples" aria-labelledby="examples-label"></ul>
+    <div id="app" class="shell" hidden>
+        <header class="side">
+            <div class="side-top">
+                <h1 class="brand"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> Aegis<span>-JIT</span></h1>
+                <span class="live">Live demo</span>
             </div>
-
-        </section>
-
-        <section class="panel" aria-label="Requests, approvals, grants, audit trail and identity provider">
             <div class="tabs" role="tablist" aria-label="Views">
-                <button role="tab" id="tab-requests" aria-controls="view-requests" aria-selected="true">My requests</button>
-                <button role="tab" id="tab-approvals" aria-controls="view-approvals" aria-selected="false" tabindex="-1">Approvals <span class="count" id="approvals-count" hidden></span></button>
-                <button role="tab" id="tab-grants" aria-controls="view-grants" aria-selected="false" tabindex="-1">Active grants</button>
-                <button role="tab" id="tab-alerts" aria-controls="view-alerts" aria-selected="false" tabindex="-1">Alerts</button>
-                <button role="tab" id="tab-review" aria-controls="view-review" aria-selected="false" tabindex="-1">Access review</button>
-                <button role="tab" id="tab-audit" aria-controls="view-audit" aria-selected="false" tabindex="-1">Audit trail</button>
-                <button role="tab" id="tab-catalog" aria-controls="view-catalog" aria-selected="false" tabindex="-1">Policy</button>
-                <button role="tab" id="tab-directory" aria-controls="view-directory" aria-selected="false" tabindex="-1">Identity provider</button>
+                <span class="tab-group" aria-hidden="true">Access</span>
+                <button role="tab" id="tab-request" aria-controls="view-request" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg>Request access</button>
+                <button role="tab" id="tab-requests" aria-controls="view-requests" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>My requests</button>
+                <button role="tab" id="tab-grants" aria-controls="view-grants" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Active grants</button>
+                <button role="tab" id="tab-approvals" aria-controls="view-approvals" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Approvals <span class="count" id="approvals-count" hidden></span></button>
+                <span class="tab-group" aria-hidden="true">Oversight</span>
+                <button role="tab" id="tab-alerts" aria-controls="view-alerts" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>Alerts</button>
+                <button role="tab" id="tab-audit" aria-controls="view-audit" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-chain"/></svg>Audit trail</button>
+                <button role="tab" id="tab-review" aria-controls="view-review" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-review"/></svg>Access review</button>
+                <span class="tab-group" aria-hidden="true">Setup</span>
+                <button role="tab" id="tab-catalog" aria-controls="view-catalog" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg>Policy</button>
+                <button role="tab" id="tab-directory" aria-controls="view-directory" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg>Identity provider</button>
             </div>
-            <div role="tabpanel" id="view-requests" aria-labelledby="tab-requests" tabindex="0"></div>
-            <div role="tabpanel" id="view-approvals" aria-labelledby="tab-approvals" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-grants" aria-labelledby="tab-grants" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-alerts" aria-labelledby="tab-alerts" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-review" aria-labelledby="tab-review" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-audit" aria-labelledby="tab-audit" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-catalog" aria-labelledby="tab-catalog" tabindex="0" hidden></div>
-            <div role="tabpanel" id="view-directory" aria-labelledby="tab-directory" tabindex="0" hidden></div>
-        </section>
-    </main>
+            <div id="controls" class="side-foot">
+                <div class="clock">
+                    <span class="clock-label">Demo clock, UTC</span>
+                    <time id="clock"></time>
+                    <div class="clock-actions">
+                        <button type="button" id="advance">Skip 1 hour</button>
+                        <button type="button" id="reset">Start over</button>
+                    </div>
+                </div>
+                <nav class="idp-switch" aria-label="How people sign in">
+                    <span class="clock-label">Sign-in</span>
+                    <span class="segments">
+                        <a href="./" id="idp-builtin" title="Switch people freely">Built-in</a>
+                        <a href="./?idp=auth0" id="idp-auth0" title="Real sign-in and MFA at Auth0">Auth0</a>
+                    </span>
+                </nav>
+            </div>
+        </header>
 
-    <footer id="controls" class="controls" hidden>
-        <div class="clock">
-            <span class="field-label">Demo clock (UTC)</span>
-            <time id="clock"></time>
-            <button type="button" id="advance">Skip ahead 1 hour</button>
-            <button type="button" id="reset">Start over</button>
-        </div>
-        <details class="api-log">
-            <summary>API calls made <span id="api-count">0</span></summary>
-            <ol id="api-log" reversed></ol>
-        </details>
-    </footer>
+        <main>
+            <div class="topbar">
+                <label class="persona">
+                    <span id="avatar" class="avatar" aria-hidden="true"></span>
+                    <span class="persona-text" aria-hidden="true"><strong id="who-name"></strong><span id="who"></span></span>
+                    <span class="persona-switch" aria-hidden="true">Switch</span>
+                    <span class="sr">Signed in as</span>
+                    <select id="user"></select>
+                </label>
+                <nav class="top-links" aria-label="About this project">
+                    <a href="https://xeoul.github.io/projects/aegis/">Case study</a>
+                    <a href="https://github.com/Xeoul/aegis">Code</a>
+                    <button type="button" id="theme" class="icon-button" aria-label="Switch between light and dark"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
+                </nav>
+            </div>
+            <div id="signin"></div>
 
+            <section role="tabpanel" id="view-request" aria-labelledby="tab-request" tabindex="-1">
+                <div class="view-head">
+                    <h2>What do you need access to?</h2>
+                    <p>Write it the way you’d ask a colleague, or play one of the scenarios.</p>
+                </div>
+                <div class="ask-grid">
+                    <div class="scenarios">
+                        <h3 id="examples-label">Scenarios</h3>
+                        <ul id="examples" aria-labelledby="examples-label"></ul>
+                    </div>
+                    <div class="ask-main">
+                        <form id="request-form" class="composer">
+                            <label class="sr" for="request-text">What do you need, and why?</label>
+                            <textarea id="request-text" rows="3" minlength="5" maxlength="2000" required placeholder="Read access to prod-db for 4 hours to debug a failing migration"></textarea>
+                            <div class="composer-bar">
+                                <label class="switch">
+                                    <input type="checkbox" id="break-glass">
+                                    <span class="track" aria-hidden="true"></span>
+                                    <span><strong>Break-glass</strong> <span class="switch-note">Emergency: skips approval, 1 hour at most, reviewed after</span></span>
+                                </label>
+                                <button type="submit" class="primary">Submit request</button>
+                            </div>
+                        </form>
+                        <ol id="flow" class="flow" aria-label="How this request is decided"></ol>
+                        <div id="result" aria-live="polite"></div>
+                    </div>
+                </div>
+            </section>
+
+            <section role="tabpanel" id="view-requests" aria-labelledby="tab-requests" tabindex="0" hidden>
+                <div class="view-head"><h2>My requests</h2><p>Everything this person has asked for, and what was decided.</p></div>
+                <div id="body-requests"></div>
+            </section>
+            <section role="tabpanel" id="view-grants" aria-labelledby="tab-grants" tabindex="0" hidden>
+                <div class="view-head"><h2>Active grants</h2><p>Access that is live right now. Each grant ends on its own; skip the clock ahead to watch it happen.</p></div>
+                <div id="body-grants"></div>
+            </section>
+            <section role="tabpanel" id="view-approvals" aria-labelledby="tab-approvals" tabindex="0" hidden>
+                <div class="view-head"><h2>Approvals</h2><p>Risky requests wait here for a second person, who is never the one asking.</p></div>
+                <div id="body-approvals"></div>
+            </section>
+            <section role="tabpanel" id="view-alerts" aria-labelledby="tab-alerts" tabindex="0" hidden>
+                <div class="view-head"><h2>Alerts</h2><p>Every request is checked for prompt injection, break-glass use, privilege escalation, repeated denials, bursts of sensitive requests and off-hours access. Security engineers close alerts, but never ones about themselves.</p></div>
+                <div id="body-alerts"></div>
+            </section>
+            <section role="tabpanel" id="view-audit" aria-labelledby="tab-audit" tabindex="0" hidden>
+                <div class="view-head"><h2>Audit trail</h2><p>Each entry is sealed with the hash of the one before it. Try to change history, then verify.</p></div>
+                <div id="body-audit"></div>
+            </section>
+            <section role="tabpanel" id="view-review" aria-labelledby="tab-review" tabindex="0" hidden>
+                <div class="view-head"><h2>Access review</h2><p>The periodic certification that SOX, SOC 2 and ISO 27001 require. The control checks should all be zero and the chain intact.</p></div>
+                <div id="body-review"></div>
+            </section>
+            <section role="tabpanel" id="view-catalog" aria-labelledby="tab-catalog" tabindex="0" hidden>
+                <div class="view-head"><h2>Policy</h2><p>The more sensitive the resource, the fewer people are cleared for it and the sooner access ends. The rules are Cedar, the policy language behind AWS Verified Permissions.</p></div>
+                <div id="body-catalog"></div>
+            </section>
+            <section role="tabpanel" id="view-directory" aria-labelledby="tab-directory" tabindex="0" hidden>
+                <div class="view-head"><h2>Identity provider</h2><p>This page plays Okta or Entra ID. It reaches Aegis only through SCIM 2.0, with its own token. Offboard someone and their access is revoked at once.</p></div>
+                <div id="body-directory"></div>
+            </section>
+
+            <footer class="foot">
+                <details>
+                    <summary>How this demo works</summary>
+                    <p>This is the real Aegis API (FastAPI, SQLAlchemy and SQLite) running in your browser as Python compiled to WebAssembly. Decisions come from the real Cedar policy engine, also compiled to WebAssembly. Requests are read by Aegis’s offline keyword parser here; the server version uses Claude.</p>
+                    <p>Everyone in it is fictional. Nothing leaves this page except signing in with Auth0, if you choose it, and it starts over when you reload.</p>
+                </details>
+                <details class="api-log">
+                    <summary>API calls made <span id="api-count">0</span></summary>
+                    <ol id="api-log" reversed></ol>
+                </details>
+            </footer>
+        </main>
+    </div>
+
+    <dialog id="stepup" class="stepup" aria-labelledby="stepup-title"></dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

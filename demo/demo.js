@@ -52,6 +52,7 @@ async function busy(work) {
 let bridge = null;
 let people = [];
 let current = null;
+let notice = null; // what the person just did, shown on the approvals page until they move on
 const tokens = new Map();
 const authenticators = new Map(); // email -> TOTP secret, i.e. what's on each person's phone
 
@@ -74,7 +75,35 @@ function h(tag, props, ...children) {
 }
 
 function badge(status) {
-    return h('span', { class: `badge badge-${String(status).toLowerCase()}` }, String(status).replace('_', ' '));
+    return h('span', { class: `badge badge-${String(status).toLowerCase()}` }, String(status).replace('_', ' ').toLowerCase());
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+function icon(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.append(document.createElementNS(SVG, 'use'));
+    svg.firstChild.setAttribute('href', `#i-${name}`);
+    return svg;
+}
+
+const firstName = (person) => person.name.split(' ')[0];
+
+function avatar(person) {
+    const initials = person ? person.name.split(' ').map((w) => w[0]).slice(0, 2).join('') : 'A';
+    return h('span', { class: `avatar avatar-${person ? person.id % 5 : 'system'}`, 'aria-hidden': 'true' }, initials);
+}
+
+// A table that turns into labelled cards on a phone.
+function table(headers, rows) {
+    return h('table', { class: 'table' },
+        h('thead', null, h('tr', null, headers.map((x) => h('th', { scope: 'col' }, x)))),
+        h('tbody', null, rows.map((cells) => h('tr', null, cells.map((c, i) => h('td', { 'data-label': headers[i] || null }, c))))));
+}
+
+function reveal(el, block) {
+    el.scrollIntoView({ block, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 let toastTimer;
@@ -101,6 +130,7 @@ function relative(iso) {
     if (!date) return '';
     const mins = Math.round((date - demoNow) / 60000);
     const abs = Math.abs(mins);
+    if (!abs) return 'just now';
     const text = abs < 60 ? `${abs}m` : abs < 48 * 60 ? `${Math.floor(abs / 60)}h ${abs % 60}m` : `${Math.round(abs / 1440)}d`;
     return mins >= 0 ? `in ${text}` : `${text} ago`;
 }
@@ -194,10 +224,39 @@ async function awaitPerson(promise) {
     }
 }
 
-async function withStepUp(run) {
+async function withStepUp(run, onChallenge) {
     const res = await run();
     if (!isChallenge(res)) return res;
+    if (onChallenge) onChallenge();
     return (await stepUp(res.body.detail.message)) ? run() : res;
+}
+
+// Opens the step-up dialog and resolves true once the person has confirmed, false if they
+// cancel (or press Escape). `fill` gets a way to show an error and a way to finish.
+async function stepUpDialog(message, fill, stop) {
+    const dialog = $('stepup');
+    let settle;
+    const done = new Promise((resolve) => { settle = resolve; });
+    const problem = h('p', { class: 'stepup-error', role: 'alert' });
+    const { body, action } = fill((text) => { problem.textContent = text; }, () => settle(true));
+    const onCancel = (e) => { e.preventDefault(); settle(false); };
+    dialog.addEventListener('cancel', onCancel);
+    dialog.replaceChildren(h('div', { class: 'result-stepup' },
+        h('h2', { id: 'stepup-title' }, 'Confirm it’s you'),
+        h('p', null, message),
+        ...body,
+        problem,
+        h('div', { class: 'stepup-actions' }, action, h('button', { type: 'button', class: 'secondary', onclick: () => settle(false) }, 'Cancel'))));
+    dialog.showModal();
+    action.focus();
+    try {
+        return await awaitPerson(done);
+    } finally {
+        stop();
+        dialog.removeEventListener('cancel', onCancel);
+        dialog.close();
+        dialog.replaceChildren();
+    }
 }
 
 // Shows the person's authenticator app (simulated) and resolves true once they've stepped up.
@@ -212,7 +271,7 @@ async function stepUp(message) {
             return false;
         }
         authenticators.set(person.email, enrolled.body.secret);
-        note = h('p', { class: 'meta' }, `First time, so ${person.name.split(' ')[0]} just enrolled an authenticator app by scanning `, h('code', null, decodeURIComponent(enrolled.body.otpauth_uri.split('?')[0])), '. On a server with an identity provider, its MFA (Okta Verify, a passkey) does this step.');
+        note = h('p', { class: 'meta' }, `First time, so ${firstName(person)} just enrolled an authenticator app by scanning `, h('code', null, decodeURIComponent(enrolled.body.otpauth_uri.split('?')[0])), '. On a server with an identity provider, its MFA (Okta Verify, a passkey) does this step.');
     }
     const secret = authenticators.get(person.email);
     const code = h('code', { class: 'otp', 'aria-live': 'polite' });
@@ -224,32 +283,20 @@ async function stepUp(message) {
     };
     tick();
     const timer = setInterval(tick, 1000);
-    let settle;
-    const done = new Promise((resolve) => { settle = resolve; });
-    const verify = h('button', { type: 'button', class: 'primary', onclick: () => busy(async () => {
-        const res = await api('POST', '/auth/step-up', { code: code.textContent.replace(' ', '') });
-        if (res.status !== 200) return toast(detail(res));
-        tokens.set(person.email, res.body.access_token);
-        toast(`${person.name} stepped up with a one-time code. Retrying…`);
-        settle(true);
-    }) }, 'Verify with this code');
-    const cancel = h('button', { type: 'button', class: 'secondary', onclick: () => settle(false) }, 'Cancel');
-    const card = h('div', { class: 'result result-stepup' },
-        h('div', { class: 'result-head' }, h('span', { class: 'decision decision-stepup' }, 'STEP-UP'), h('span', { class: 'muted' }, '401 insufficient_user_authentication')),
-        h('p', null, message),
-        h('div', { class: 'authenticator' },
-            h('span', { class: 'field-label' }, `${person.name}’s authenticator app`), code, left),
-        note,
-        h('p', { class: 'meta' }, 'A stolen session token alone can’t do this. Codes are RFC 6238 TOTP, single use, and five wrong ones lock the authenticator and raise an alert.'),
-        h('div', { class: 'stepup-actions' }, verify, cancel));
-    $('result').replaceChildren(card);
-    card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    try {
-        return await awaitPerson(done);
-    } finally {
-        clearInterval(timer);
-        if (card.isConnected) card.remove();
-    }
+    return stepUpDialog(message, (fail, finish) => ({
+        body: [
+            h('div', { class: 'authenticator' },
+                h('span', { class: 'field-label' }, `${person.name}’s authenticator app`), code, left),
+            note,
+            h('p', { class: 'meta' }, 'A stolen session token alone can’t do this. Codes are RFC 6238 TOTP, single use, and five wrong ones lock the authenticator and raise an alert.'),
+        ],
+        action: h('button', { type: 'button', class: 'primary', onclick: () => busy(async () => {
+            const res = await api('POST', '/auth/step-up', { code: code.textContent.replace(' ', '') });
+            if (res.status !== 200) return fail(detail(res));
+            tokens.set(person.email, res.body.access_token);
+            finish();
+        }) }, 'Verify with this code'),
+    }), () => clearInterval(timer));
 }
 
 // ---------------------------------------------------------------- Auth0 sign-in
@@ -318,7 +365,7 @@ function auth0Credentials(person, withCode) {
         const tick = () => {
             const c = bridge.totp(AUTH0.totpSecret);
             code.textContent = `${c.slice(0, 3)} ${c.slice(3)}`;
-            left.textContent = `${person.name.split(' ')[0]}’s authenticator app · new code in ${30 - (new Date().getUTCSeconds() % 30)}s`;
+            left.textContent = `${firstName(person)}’s authenticator app · new code in ${30 - (new Date().getUTCSeconds() % 30)}s`;
         };
         tick();
         timer = setInterval(tick, 1000);
@@ -336,9 +383,9 @@ function auth0SignInCard(person) {
             toast(`${person.name} signed in through Auth0.`);
             if (person === current) signInAs(person.email);
         }).catch((err) => toast(err.message));
-    } }, `Sign in as ${person.name.split(' ')[0]} with Auth0`);
+    } }, `Sign in as ${firstName(person)} with Auth0`);
     return h('div', { class: 'result auth0-signin' },
-        h('p', null, `Aegis is using Auth0 as its identity provider, so ${person.name.split(' ')[0]} signs in there. Aegis only ever sees the signed token.`),
+        h('p', null, `Aegis is using Auth0 as its identity provider, so ${firstName(person)} signs in there. Aegis only ever sees the signed token.`),
         creds.box, h('div', { class: 'stepup-actions' }, go));
 }
 
@@ -347,30 +394,19 @@ function auth0SignInCard(person) {
 async function auth0StepUp(message) {
     const person = current;
     const creds = auth0Credentials(person, true);
-    let settle;
-    const done = new Promise((resolve) => { settle = resolve; });
-    const confirm = h('button', { type: 'button', class: 'primary', onclick: () => {
-        auth0SignIn(person, { acr_values: 'urn:aegis:acr:mfa', max_age: '0' }).then((token) => {
-            tokens.set(person.email, token);
-            toast(`${person.name} confirmed with a one-time code at Auth0. Retrying…`);
-            settle(true);
-        }).catch((err) => toast(err.message));
-    } }, 'Confirm with Auth0');
-    const cancel = h('button', { type: 'button', class: 'secondary', onclick: () => settle(false) }, 'Cancel');
-    const card = h('div', { class: 'result result-stepup' },
-        h('div', { class: 'result-head' }, h('span', { class: 'decision decision-stepup' }, 'STEP-UP'), h('span', { class: 'muted' }, '401 insufficient_user_authentication')),
-        h('p', null, message),
-        creds.box,
-        h('p', { class: 'meta' }, 'Auth0 asks for the password and then the code, because Aegis asked for MFA (acr_values). Its login Action records the second factor in the new token, and Aegis checks that it’s recent.'),
-        h('div', { class: 'stepup-actions' }, confirm, cancel));
-    $('result').replaceChildren(card);
-    card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    try {
-        return await awaitPerson(done);
-    } finally {
-        creds.stop();
-        if (card.isConnected) card.remove();
-    }
+    return stepUpDialog(message, (fail, finish) => ({
+        body: [
+            creds.box,
+            h('p', { class: 'meta' }, 'Auth0 asks for the password and then the code, because Aegis asked for MFA (acr_values). Its login Action records the second factor in the new token, and Aegis checks that it’s recent.'),
+        ],
+        action: h('button', { type: 'button', class: 'primary', onclick: () => {
+            fail('');
+            auth0SignIn(person, { acr_values: 'urn:aegis:acr:mfa', max_age: '0' }).then((token) => {
+                tokens.set(person.email, token);
+                finish();
+            }).catch((err) => fail(err.message));
+        } }, 'Confirm with Auth0'),
+    }), creds.stop);
 }
 
 // ---------------------------------------------------------------- people
@@ -391,12 +427,65 @@ function describe(p) {
 function signInAs(email) {
     const next = people.find((p) => p.email.startsWith(email)) || current;
     // A decision belongs to whoever asked; don't leave it up for the next person.
-    if (next !== current) $('result').replaceChildren();
+    if (next !== current) {
+        clearDecision();
+        notice = null;
+    }
     current = next;
-    $('user').value = current.email;
-    $('who').replaceChildren(describe(current));
-    if (USE_AUTH0 && !tokens.has(current.email)) $('who').append(auth0SignInCard(current));
+    showPerson();
+    $('signin').replaceChildren(USE_AUTH0 && !tokens.has(current.email) ? auth0SignInCard(current) : '');
     return busy(refresh);
+}
+
+function showPerson() {
+    $('user').value = current.email;
+    $('avatar').replaceWith(Object.assign(avatar(current), { id: 'avatar' }));
+    $('who-name').textContent = current.name;
+    $('who').textContent = describe(current);
+}
+
+// The next chapter of a story: become someone else and open the page where it continues.
+async function continueAs(email, tab) {
+    await signInAs(email);
+    await selectTab(tab);
+    scrollTo({ top: 0 });
+}
+
+function clearDecision() {
+    $('result').replaceChildren();
+    renderFlow();
+}
+
+// ---------------------------------------------------------------- the path a request takes
+
+// Five steps every request goes through. Before anyone asks, it explains them; afterwards it
+// shows what happened at each one, from Aegis's answer.
+function renderFlow(steps) {
+    const idle = [
+        ['Read', 'Plain English becomes a policy'],
+        ['Check', 'Cedar decides'],
+        ['Confirm', 'A one-time code, if it’s sensitive'],
+        ['Approve', 'A second person, if it’s risky'],
+        ['Access', 'Ends on its own'],
+    ];
+    const marks = { done: 'check', stop: 'x', wait: 'clock' };
+    $('flow').replaceChildren(...idle.map(([name, text], i) => {
+        const [state, note] = steps ? steps[i] : ['idle', text];
+        return h('li', { class: `step step-${state}` },
+            h('span', { class: 'step-mark', 'aria-hidden': 'true' }, marks[state] ? icon(marks[state]) : String(i + 1)),
+            h('strong', null, name), h('span', { class: 'step-note' }, note));
+    }));
+}
+
+function flowOf(d, steppedUp) {
+    const read = ['done', `${d.parsed.action} on ${d.parsed.resource}`];
+    if (d.decision === 'DENY') return [read, ['stop', 'Denied by policy'], ['skip', 'Not reached'], ['skip', 'Not reached'], ['stop', 'None']];
+    const sensitive = d.break_glass || d.policy.resource.sensitivity_level === 'restricted';
+    const live = d.status === 'ACTIVE';
+    return [read, ['done', 'Allowed by policy'],
+        steppedUp ? ['done', 'Code confirmed'] : sensitive ? ['done', 'Confirmed recently'] : ['skip', 'Not needed'],
+        live ? ['skip', d.break_glass ? 'Skipped, reviewed after' : 'Not needed'] : ['wait', 'Waiting for a person'],
+        live ? ['done', `Live for ${d.policy.conditions.duration_hours}h`] : ['skip', 'Not yet']];
 }
 
 // ---------------------------------------------------------------- request form
@@ -413,14 +502,36 @@ function withRules(text) {
     return text.split(/\[([\w-]+)\]/).map((part, i) => (i % 2 ? h('code', { class: 'rule' }, part) : part));
 }
 
-function renderDecision(res) {
+// Someone who may decide on this person's request: their manager, or a security engineer.
+function approverFor(person) {
+    const active = people.filter((p) => p.active && p.id !== person.id);
+    return active.find((p) => p.name === person.manager) || active.find((p) => p.role === 'security engineer');
+}
+
+function nextSteps(d) {
+    const go = (label, run) => h('button', { type: 'button', class: 'secondary', onclick: run }, label);
+    const asGrace = (label, tab) => go(label, () => continueAs('grace.kim', tab));
+    const approver = approverFor(current);
+    const steps = [];
+    if (d.status === 'PENDING_APPROVAL' && approver) steps.push(go(`Decide on it as ${firstName(approver)}`, () => continueAs(approver.email, 'tab-approvals')));
+    if (d.break_glass && approver) steps.push(go(`Review it as ${firstName(approver)}`, () => continueAs(approver.email, 'tab-approvals')));
+    if (d.status === 'ACTIVE') steps.push(go('See the live grant', () => selectTab('tab-grants')));
+    if (d.risk_flags && d.risk_flags.length) steps.push(asGrace('See the alert as Grace, the auditor', 'tab-alerts'));
+    else if (d.decision === 'DENY') steps.push(asGrace('See it in the audit trail as Grace', 'tab-audit'));
+    return steps.length ? h('div', { class: 'next-steps' }, h('span', { class: 'field-label' }, 'What happens next'), steps) : null;
+}
+
+function renderDecision(res, steppedUp) {
     const box = $('result');
     box.replaceChildren();
     if (res.status !== 200) {
-        box.append(h('div', { class: 'result result-error' }, h('strong', null, 'Request not accepted: '), detail(res)));
+        const stopped = isChallenge(res);
+        renderFlow(stopped ? [['done', 'Understood'], ['done', 'Allowed, with a code'], ['stop', 'Not confirmed'], ['skip', 'Not reached'], ['stop', 'None']] : null);
+        box.append(h('div', { class: 'result result-error' }, h('p', { class: 'verdict' }, stopped ? 'Stopped at step-up' : 'Request not accepted'), h('p', { class: 'next' }, detail(res))));
         return;
     }
     const d = res.body;
+    renderFlow(flowOf(d, steppedUp));
     const granted = d.policy.conditions.duration_hours;
     const rows = [
         ['Resource', `${d.parsed.resource}${d.policy.resource.sensitivity_level ? ` (${d.policy.resource.sensitivity_level})` : ''}`],
@@ -428,16 +539,26 @@ function renderDecision(res) {
         ['Duration', d.decision === 'DENY' ? `${d.parsed.duration_hours}h asked` : granted !== d.parsed.duration_hours ? `${d.parsed.duration_hours}h asked, ${granted}h allowed` : `${granted}h`],
         ['Reason given', d.parsed.allow_reason],
     ];
-    let next = null;
-    if (d.status === 'ACTIVE') next = `Granted until ${clockText(parseUtc(d.policy.conditions.not_after))} UTC (${relative(d.policy.conditions.not_after)}).${d.break_glass ? ' Flagged for review by an approver.' : ''}`;
-    else if (d.status === 'PENDING_APPROVAL') next = `Waiting for an approver: ${current.manager || 'a manager in the owning department'} or a security engineer. Open by ${clockText(parseUtc(d.approval_deadline))} UTC.`;
-    box.append(h('div', { class: `result result-${d.decision.toLowerCase()}` },
-        h('div', { class: 'result-head' }, h('span', { class: `decision decision-${d.decision.toLowerCase()}` }, d.decision), badge(d.status), h('span', { class: 'muted' }, `request #${d.request_id} · parsed by ${d.parser} · decided by Cedar`)),
+    let verdict = 'Denied';
+    let tone = 'deny';
+    let next = 'Policy doesn’t allow this. No one can approve it either.';
+    if (d.status === 'ACTIVE') {
+        verdict = 'Access granted';
+        tone = 'allow';
+        next = `Until ${clockText(parseUtc(d.policy.conditions.not_after))} UTC (${relative(d.policy.conditions.not_after)}).${d.break_glass ? ' Flagged for review by an approver.' : ''}`;
+    } else if (d.status === 'PENDING_APPROVAL') {
+        verdict = 'Waiting for approval';
+        tone = 'wait';
+        next = `${current.manager || 'A manager in the owning department'} or a security engineer can approve it. Open until ${clockText(parseUtc(d.approval_deadline))} UTC.`;
+    }
+    box.append(h('div', { class: `result result-${tone}` },
+        h('div', { class: 'result-head' }, h('p', { class: 'verdict' }, verdict), h('span', { class: 'muted' }, `Request #${d.request_id}, read by the ${d.parser} parser, decided by Cedar`)),
+        h('p', { class: 'next' }, next),
         d.risk_flags && d.risk_flags.length ? h('p', { class: 'flags' }, h('strong', null, 'Possible prompt injection: '), d.risk_flags.map((f) => h('span', { class: 'badge badge-denied' }, f)), ' A request like this is never granted automatically, and break-glass is off for it.') : null,
-        next && h('p', { class: 'next' }, next),
         h('dl', { class: 'parsed' }, rows.map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))),
-        h('p', { class: 'field-label' }, 'Why'),
+        h('h3', null, 'Why'),
         h('ul', { class: 'reasons' }, d.reasons.map(reasonItem)),
+        nextSteps(d),
     ));
 }
 
@@ -450,13 +571,19 @@ async function sendRequest(e) {
     const text = $('request-text').value.trim();
     const button = e.target.querySelector('button[type="submit"]');
     button.disabled = true;
+    clearDecision();
     try {
         const body = { request_text: text, break_glass: $('break-glass').checked };
-        const res = await withStepUp(() => api('POST', '/request-access', body));
-        renderDecision(res);
-        const shown = $('result').firstElementChild;
-        if (shown) shown.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        let steppedUp = false;
+        const res = await withStepUp(() => api('POST', '/request-access', body), () => {
+            steppedUp = true;
+            renderFlow([['done', 'Understood'], ['done', 'Allowed, with a code'], ['wait', 'Waiting for the code'], ['idle', 'Next'], ['idle', 'Not yet']]);
+        });
+        renderDecision(res, steppedUp);
         await refresh();
+        const shown = $('result').firstElementChild;
+        // On a phone the verdict matters more than the end of the card.
+        if (shown) innerWidth < 900 ? reveal($('flow'), 'start') : reveal(shown, 'nearest');
     } finally {
         button.disabled = false;
     }
@@ -474,7 +601,10 @@ function renderExamples() {
                 $('break-glass').checked = Boolean(ex.breakGlass);
                 $('request-form').requestSubmit();
             },
-        }, h('span', { class: 'example-who' }, `${person.name}, ${person.role}`), h('span', { class: 'example-text' }, `“${ex.text}”`), h('span', { class: 'example-note' }, ex.note)));
+        }, avatar(person),
+        h('span', { class: 'example-title' }, ex.note),
+        h('span', { class: 'example-text' }, `“${ex.text}”`),
+        h('span', { class: 'example-who' }, `${person.name}, ${person.role}`)));
     }));
 }
 
@@ -484,52 +614,70 @@ function empty(text) {
     return h('p', { class: 'empty' }, text);
 }
 
-// After the identity provider offboards someone, Aegis refuses their token everywhere.
+// After the identity provider offboards someone, Aegis refuses their token everywhere. With
+// Auth0, nobody has a token until they sign in.
 function refused(view, res) {
+    if (res.status === 401) {
+        view.replaceChildren(empty(detail(res)));
+        return true;
+    }
     if (res.status !== 403 || !current || current.active !== false) return false;
-    view.replaceChildren(empty(`${current.name} was offboarded in the identity provider, so Aegis refuses their sign-in. Re-enable them on the Identity provider tab, or pick someone else.`));
+    view.replaceChildren(empty(`${current.name} was offboarded in the identity provider, so Aegis refuses their sign-in. Re-enable them on the Identity provider page, or pick someone else.`));
     return true;
 }
 
-function inlineAction(label, placeholder, run, { danger = false } = {}) {
-    const input = h('input', { type: 'text', value: placeholder, 'aria-label': `${label}: comment`, minlength: '3', maxlength: '1000' });
-    const form = h('form', {
-        class: 'inline-action',
+// One comment box and the decisions it can go with. Each choice has its own usual comment,
+// used unless the person writes something else.
+function decide(...choices) {
+    const input = h('input', { type: 'text', value: choices[0].comment, 'aria-label': 'Comment for the audit trail', minlength: '3', maxlength: '1000', required: 'required' });
+    return h('form', {
+        class: 'decide',
         onsubmit: (e) => {
             e.preventDefault();
+            const choice = choices[Number(e.submitter ? e.submitter.value : 0)];
+            const text = input.value.trim();
             busy(async () => {
-                const res = await run(input.value.trim());
+                const res = await choice.run(text === choices[0].comment ? choice.comment : text);
                 if (res.status >= 400) toast(detail(res));
+                else if (choice.done) choice.done(res);
                 await refresh();
             });
         },
-    }, input, h('button', { type: 'submit', class: danger ? 'danger' : 'secondary' }, label));
-    return form;
+    }, input, choices.map((c, i) => h('button', { type: 'submit', value: String(i), class: c.danger ? 'danger' : i ? 'secondary' : 'primary' }, c.label)));
 }
 
-function requestRow(r, actions) {
-    return h('li', { class: 'row' },
+const revoke = (g) => ({ label: 'Revoke', comment: 'No longer needed', danger: true, run: (reason) => api('POST', `/grants/${g.id}/revoke`, { reason }) });
+
+function requestRow(r, actions, lead) {
+    return h('li', { class: 'card' },
         h('div', { class: 'row-head' },
-            h('strong', null, r.resource), h('span', { class: 'muted' }, r.action), badge(r.status),
+            h('strong', { class: 'what' }, `${r.action} on ${r.resource}`), badge(r.status),
             r.break_glass ? h('span', { class: 'badge badge-glass' }, 'break-glass') : null,
             h('span', { class: 'muted right' }, `#${r.id}`)),
+        lead ? h('p', { class: 'meta' }, lead) : null,
         r.request_text ? h('p', { class: 'quote' }, `“${r.request_text}”`) : null,
+        r.status === 'ACTIVE' && r.expires_at ? timeLeft(r) : null,
         h('p', { class: 'meta' },
-            r.status === 'ACTIVE' && r.expires_at ? `Expires ${relative(r.expires_at)} · ` : '',
             r.status === 'PENDING_APPROVAL' && r.approval_deadline ? `Approval window closes ${relative(r.approval_deadline)} · ` : '',
             r.decided_by_id ? `Decided by ${nameOf(r.decided_by_id)}${r.decision_comment ? `: “${r.decision_comment}”` : ''} · ` : '',
             r.revoke_reason ? `${r.revoke_reason} · ` : '',
-            r.status === 'DENIED' && r.decision_reason ? withRules(r.decision_reason) : `${r.duration_hours}h`),
+            r.status === 'DENIED' && r.decision_reason ? withRules(r.decision_reason) : `${r.duration_hours}h ${r.status === 'PENDING_APPROVAL' ? 'if approved' : 'grant'}`),
         actions || null);
+}
+
+function timeLeft(g) {
+    const share = Math.max(0, Math.min(1, (parseUtc(g.expires_at) - demoNow) / (Math.max(1, g.duration_hours) * 3600000)));
+    const fill = h('i');
+    fill.style.width = `${share * 100}%`;
+    return h('div', { class: 'time-left' }, h('span', { class: `bar${share < 0.3 ? ' bar-low' : ''}`, 'aria-hidden': 'true' }, fill), h('span', null, `Ends ${relative(g.expires_at)}`));
 }
 
 async function renderRequests() {
     const res = await api('GET', '/requests');
-    const view = $('view-requests');
+    const view = $('body-requests');
     if (refused(view, res)) return;
-    if (!res.body.length) return view.replaceChildren(empty('No requests yet. Submit one, or pick an example.'));
-    view.replaceChildren(h('ul', { class: 'rows' }, res.body.map((r) => requestRow(r,
-        r.status === 'ACTIVE' ? inlineAction('Revoke', 'No longer needed', (reason) => api('POST', `/grants/${r.id}/revoke`, { reason }), { danger: true }) : null))));
+    if (!res.body.length) return view.replaceChildren(empty(`${firstName(current)} hasn’t asked for anything yet.`));
+    view.replaceChildren(h('ul', { class: 'rows' }, res.body.map((r) => requestRow(r, r.status === 'ACTIVE' ? decide(revoke(r)) : null))));
 }
 
 async function renderApprovals() {
@@ -538,117 +686,135 @@ async function renderApprovals() {
     const count = $('approvals-count');
     count.hidden = !tasks.length;
     count.textContent = String(tasks.length);
-    const view = $('view-approvals');
+    const view = $('body-approvals');
     if (refused(view, res)) return;
+    const said = notice ? h('div', { class: 'notice' }, h('p', null, notice.text), h('button', { type: 'button', class: 'secondary', onclick: notice.run }, notice.label)) : '';
     if (!tasks.length) {
-        return view.replaceChildren(empty('Nothing waiting for you. Requests for restricted resources, or to delete or administer anything, need a second person: the requester’s manager, a manager in the owning department, or a security engineer - never the requester. The same people recertify active grants when an auditor starts a campaign.'));
+        return view.replaceChildren(said, empty('Nothing waiting for you. Restricted resources, and deleting or administering anything, need a second person: the requester’s manager, a manager in the owning department, or a security engineer. The same people recertify active grants when an auditor starts a campaign.'));
     }
-    view.replaceChildren(h('ul', { class: 'rows' }, tasks.map((t) => {
+    view.replaceChildren(said, h('ul', { class: 'rows' }, tasks.map((t) => {
         const r = t.request;
         const c = t.certification;
-        const actions = t.kind === 'approval'
-            ? h('div', { class: 'actions' },
-                inlineAction('Approve', 'Approved for this change', (comment) => withStepUp(() => api('POST', `/requests/${r.id}/approve`, { comment }))),
-                inlineAction('Reject', 'Not justified', (comment) => api('POST', `/requests/${r.id}/reject`, { comment }), { danger: true }))
-            : t.kind === 'certification'
-                ? h('div', { class: 'actions' },
-                    inlineAction('Certify', 'Still needed for this work', (comment) => api('POST', `/certifications/items/${c.item_id}/certify`, { comment })),
-                    inlineAction('Revoke', 'No longer needed', (comment) => api('POST', `/certifications/items/${c.item_id}/revoke`, { comment }), { danger: true }))
-                : inlineAction('Mark reviewed', 'Reviewed after the incident', (comment) => api('POST', `/requests/${r.id}/review`, { comment }));
-        const row = requestRow(r, actions);
+        const who = personById(r.user_id);
         const lead = t.kind === 'approval' ? `Requested by ${nameOf(r.user_id)}.`
             : t.kind === 'certification' ? `Recertification “${c.campaign}”: does ${nameOf(r.user_id)} still need this? Unreviewed access is revoked ${relative(c.due_at)}.`
                 : `Break-glass used by ${nameOf(r.user_id)}.`;
-        row.querySelector('.row-head').after(h('p', { class: 'meta' }, `${lead} ${t.eligibility}`));
-        return row;
+        const actions = t.kind === 'approval'
+            ? decide(
+                {
+                    label: 'Approve', comment: 'Approved for this change',
+                    run: (comment) => withStepUp(() => api('POST', `/requests/${r.id}/approve`, { comment })),
+                    done: (answer) => {
+                        if (answer.body.status !== 'ACTIVE' || !who) return;
+                        notice = { text: `Approved. ${who.name} now has ${r.action} on ${r.resource} for ${r.duration_hours}h.`, label: `See the grant as ${firstName(who)}`, run: () => continueAs(who.email, 'tab-grants') };
+                    },
+                },
+                { label: 'Reject', comment: 'Not justified', danger: true, run: (comment) => api('POST', `/requests/${r.id}/reject`, { comment }) })
+            : t.kind === 'certification'
+                ? decide(
+                    { label: 'Certify', comment: 'Still needed for this work', run: (comment) => api('POST', `/certifications/items/${c.item_id}/certify`, { comment }) },
+                    { label: 'Revoke', comment: 'No longer needed', danger: true, run: (comment) => api('POST', `/certifications/items/${c.item_id}/revoke`, { comment }) })
+                : decide({ label: 'Mark reviewed', comment: 'Reviewed after the incident', run: (comment) => api('POST', `/requests/${r.id}/review`, { comment }) });
+        return requestRow(r, actions, `${lead} ${t.eligibility}`);
     })));
 }
 
 async function renderGrants() {
     const res = await api('GET', '/active-grants');
-    const view = $('view-grants');
+    const view = $('body-grants');
     if (refused(view, res)) return;
-    if (!res.body.length) return view.replaceChildren(empty('No active grants.'));
+    if (!res.body.length) return view.replaceChildren(empty('Nothing is live. That’s the point: access exists only while someone needs it.'));
     const oversight = res.body.some((g) => g.user_id !== current.id);
     view.replaceChildren(
-        oversight ? h('p', { class: 'hint' }, 'Your role oversees access, so you see everyone’s grants.') : '',
-        h('ul', { class: 'rows' }, res.body.map((g) => {
-            const row = requestRow(g, inlineAction('Revoke', 'No longer needed', (reason) => api('POST', `/grants/${g.id}/revoke`, { reason }), { danger: true }));
-            if (g.user_id !== current.id) row.querySelector('.row-head').after(h('p', { class: 'meta' }, `Held by ${nameOf(g.user_id)}`));
-            return row;
-        })));
+        oversight ? h('p', { class: 'hint' }, 'This role oversees access, so everyone’s grants show here.') : '',
+        h('ul', { class: 'rows' }, res.body.map((g) => requestRow(g, decide(revoke(g)), g.user_id !== current.id ? `Held by ${nameOf(g.user_id)}` : null))));
 }
 
 function oversightOnly(view, what, tab) {
     if (refused(view, { status: 403 })) return;
-    return view.replaceChildren(h('p', { class: 'empty' }, `Only auditors, security engineers and identity admins can see ${what}. `,
-        h('button', { type: 'button', class: 'link', onclick: () => signInAs('grace.kim').then(() => selectTab(tab)) }, 'Sign in as Grace Kim, the auditor'), '.'));
+    return view.replaceChildren(h('div', { class: 'empty' }, h('p', null, `${firstName(current)} can’t see ${what}. Only auditors, security engineers and identity admins can.`),
+        h('button', { type: 'button', class: 'secondary', onclick: () => continueAs('grace.kim', tab) }, 'Continue as Grace Kim, the auditor')));
 }
 
 async function renderAudit() {
-    const view = $('view-audit');
+    const view = $('body-audit');
     const res = await api('GET', '/audit-logs?limit=100');
     if (res.status === 403) return oversightOnly(view, 'the audit trail', 'tab-audit');
+    if (refused(view, res)) return;
     const verifyResult = h('div', { class: 'verify', 'aria-live': 'polite' });
+    const list = h('div', { class: 'audit-rows' });
     const verify = async () => {
         const v = (await api('GET', '/audit-logs/verify')).body;
         verifyResult.className = `verify ${v.valid ? 'verify-ok' : 'verify-bad'}`;
-        verifyResult.textContent = v.valid
-            ? `Chain intact: ${v.entries_checked} entries checked${v.checkpoints_checked ? `, and ${v.checkpoints_checked} signed checkpoint${v.checkpoints_checked === 1 ? '' : 's'} still match` : ' (no signed checkpoint yet; one is made every minute)'}. Every hash matches its entry and the one before it.`
+        verifyResult.replaceChildren(icon(v.valid ? 'check' : 'x'), h('p', null, h('strong', null, v.valid ? 'Chain intact. ' : 'Tampering detected. '), v.valid
+            ? `${v.entries_checked} entries checked${v.checkpoints_checked ? `, and ${v.checkpoints_checked} signed checkpoint${v.checkpoints_checked === 1 ? '' : 's'} still match` : ' (no signed checkpoint yet; one is made every minute)'}. Every hash matches its entry and the one before it.`
             : v.checkpoints_checked
-                ? `Tampering detected: ${v.reason}. The HMAC chain that's left still verifies, but the signed checkpoint, kept outside the database, doesn't.`
-                : `Tampering detected at entry #${v.first_invalid_id}: ${v.reason}. Nobody with only database access can repair the chain without the key.`;
-        await renderAuditRows(table);
+                ? `${v.reason}. The chain that’s left still verifies, but the signed checkpoint, kept outside the database, doesn’t.`
+                : `Entry #${v.first_invalid_id}: ${v.reason}. Nobody with only database access can repair the chain without the key.`));
+        await renderAuditRows(list, null, v);
+        const entry = list.querySelector('.broken');
+        if (entry) verifyResult.append(h('button', { type: 'button', class: 'link', onclick: () => reveal(entry, 'center') }, `Show entry #${v.first_invalid_id}`));
     };
-    const table = h('div', { class: 'audit-rows' });
+    const damaged = async (message) => {
+        verifyResult.className = 'verify verify-hint';
+        verifyResult.replaceChildren(icon('clock'), h('p', null, message));
+        await renderAuditRows(list);
+    };
     view.replaceChildren(
         h('div', { class: 'audit-tools' },
-            h('button', { type: 'button', class: 'secondary', onclick: () => busy(verify) }, 'Verify the chain'),
+            h('button', { type: 'button', class: 'primary', onclick: () => busy(verify) }, 'Verify the chain'),
             h('button', { type: 'button', class: 'danger', onclick: () => busy(async () => {
                 const id = bridge.tamper();
-                toast(id ? `Entry #${id} was edited directly in the database. Now verify the chain.` : 'Nothing to tamper with yet.');
-                await renderAuditRows(table);
+                await damaged(id ? `Entry #${id} was edited directly in the database. Now verify the chain.` : 'Nothing to tamper with yet.');
             }) }, 'Tamper with an entry'),
             h('button', { type: 'button', class: 'danger', onclick: () => busy(async () => {
                 const ids = bridge.truncate(3).toJs();
-                toast(ids.length ? `Entries #${ids[0]}–#${ids[ids.length - 1]} were deleted from the database. The chain that’s left is still valid. Now verify.` : 'Nothing to delete yet.');
-                await renderAuditRows(table);
+                await damaged(ids.length ? `Entries #${ids[0]} to #${ids[ids.length - 1]} were deleted from the database. The chain that’s left is still valid. Now verify.` : 'Nothing to delete yet.');
             }) }, 'Delete the newest 3 entries')),
-        h('p', { class: 'hint' }, 'Each entry stores an HMAC of its contents and the previous entry’s hash, so editing, deleting or reordering any row breaks the chain from there on. Deleting the newest entries leaves a shorter chain that still checks out, so Aegis also signs checkpoints (Ed25519, a separate key) to a file outside the database: “the log had N entries ending in this hash”.'),
-        verifyResult, table);
-    renderAuditRows(table, res);
+        verifyResult, list,
+        h('details', { class: 'more' }, h('summary', null, 'How the seal works'),
+            h('p', { class: 'hint' }, 'Each entry stores an HMAC of its contents and the previous entry’s hash, so editing, deleting or reordering any row breaks the chain from there on. Deleting the newest entries leaves a shorter chain that still checks out, so Aegis also signs checkpoints (Ed25519, a separate key) to a file outside the database: “the log had N entries ending in this hash”.')));
+    renderAuditRows(list, res);
 }
 
-async function renderAuditRows(table, res) {
+function eventTone(event) {
+    if (/DENIED|REJECTED|REVOKED|ALERT_RAISED|DEACTIVATED|MFA_FAILED/.test(event)) return 'bad';
+    if (/GRANTED|APPROVED|ACTIVATED|CERTIFIED/.test(event)) return 'good';
+    return 'plain';
+}
+
+async function renderAuditRows(list, res, verified) {
     res = res || await api('GET', '/audit-logs?limit=100');
-    table.replaceChildren(!res.body.length ? empty('No entries yet.') : h('ol', { class: 'audit' }, res.body.map((e) => h('li', null,
+    const broken = verified && !verified.valid && !verified.checkpoints_checked ? verified.first_invalid_id : null;
+    list.replaceChildren(!res.body.length ? empty('No entries yet.') : h('ol', { class: `audit${verified ? (verified.valid ? ' audit-ok' : ' audit-bad') : ''}` }, res.body.map((e) => h('li', { class: e.id === broken ? 'broken' : null },
         h('div', { class: 'audit-head' },
-            h('span', { class: 'event' }, e.event.replaceAll('_', ' ')),
+            h('span', { class: `event event-${eventTone(e.event)}` }, e.event.replaceAll('_', ' ').toLowerCase()),
             h('span', { class: 'muted' }, `#${e.id} · ${clockText(parseUtc(e.timestamp))}`)),
         h('p', null, [e.actor_id ? `${nameOf(e.actor_id)}` : 'Aegis', e.resource ? ` · ${e.resource}${e.action ? ` (${e.action})` : ''}` : '', e.user_id && e.user_id !== e.actor_id ? ` · for ${nameOf(e.user_id)}` : ''].join('')),
         e.detail ? h('p', { class: 'meta' }, e.detail) : null,
-        h('p', { class: 'hash' }, `hash ${e.hash.slice(0, 16)}… ← ${e.prev_hash.slice(0, 16)}…`)))));
+        h('p', { class: 'hash' }, h('span', null, e.prev_hash.slice(0, 12)), ' → ', h('b', null, e.hash.slice(0, 12)))))));
 }
 
 async function renderAlerts() {
-    const view = $('view-alerts');
+    const view = $('body-alerts');
     const res = await api('GET', '/alerts');
     if (res.status === 403) return oversightOnly(view, 'security alerts', 'tab-alerts');
-    const intro = h('p', { class: 'hint' }, 'Detection rules run on every request: prompt-injection attempts, break-glass use, privilege-escalation attempts, repeated denials, bursts of sensitive requests and off-hours access. Security engineers close alerts, but never ones about themselves.');
-    if (!res.body.length) return view.replaceChildren(intro, empty('No open alerts. Try the prompt-injection example, or ask for something above your clearance.'));
-    view.replaceChildren(intro, h('ul', { class: 'rows' }, res.body.map((a) => h('li', { class: 'row' },
-        h('div', { class: 'row-head' }, h('strong', null, a.rule), h('span', { class: `badge badge-sev-${a.severity}` }, a.severity), h('span', { class: 'muted right' }, `#${a.id}`)),
+    if (refused(view, res)) return;
+    if (!res.body.length) return view.replaceChildren(empty('No open alerts. Play the prompt-injection scenario, or ask for something above your clearance.'));
+    view.replaceChildren(h('ul', { class: 'rows' }, res.body.map((a) => h('li', { class: 'card' },
+        h('div', { class: 'row-head' }, h('strong', { class: 'what' }, a.rule.replaceAll('-', ' ')), h('span', { class: `badge badge-sev-${a.severity}` }, a.severity), h('span', { class: 'muted right' }, `#${a.id}`)),
         h('p', { class: 'meta' }, `${nameOf(a.user_id)} · ${relative(a.created_at)}`),
-        h('p', null, a.detail),
-        h('div', { class: 'actions' },
-            inlineAction('Resolve', 'Checked with the requester', (note) => api('POST', `/alerts/${a.id}/resolve`, { note })),
-            inlineAction('False positive', 'Expected behaviour', (note) => api('POST', `/alerts/${a.id}/resolve`, { note, false_positive: true })))))));
+        h('p', { class: 'quote' }, a.detail),
+        decide(
+            { label: 'Resolve', comment: 'Checked with the requester', run: (note) => api('POST', `/alerts/${a.id}/resolve`, { note }) },
+            { label: 'False positive', comment: 'Expected behaviour', run: (note) => api('POST', `/alerts/${a.id}/resolve`, { note, false_positive: true }) })))));
 }
 
 async function renderReview() {
-    const view = $('view-review');
+    const view = $('body-review');
     const res = await api('GET', '/reports/access-review?days=30');
     if (res.status === 403) return oversightOnly(view, 'the access review', 'tab-review');
+    if (refused(view, res)) return;
     const r = res.body;
     const c = r.control_checks;
     const kpi = (value, label, bad) => h('div', { class: `kpi${bad ? ' kpi-bad' : ''}` }, h('span', { class: 'kpi-value' }, String(value)), h('span', { class: 'kpi-label' }, label));
@@ -663,36 +829,42 @@ async function renderReview() {
         h('h3', null, 'Recertification'),
         h('p', { class: 'hint' }, 'Ask the people who could approve each active grant (the manager, the owning department’s manager, or security, never the holder) to confirm it’s still needed. Whatever isn’t certified by the deadline is revoked: fail closed.'),
         h('button', { type: 'button', class: 'secondary', onclick: startCampaign }, 'Start a recertification campaign'),
-        campaigns.length ? h('ul', { class: 'rows' }, campaigns.map((cp) => h('li', { class: 'row' },
-            h('div', { class: 'row-head' }, h('strong', null, cp.name), h('span', { class: `badge ${cp.status === 'OPEN' ? 'badge-pending_approval' : 'badge-closed'}` }, cp.status.toLowerCase()), h('span', { class: 'muted right' }, `#${cp.id}`)),
+        campaigns.length ? h('ul', { class: 'rows' }, campaigns.map((cp) => h('li', { class: 'card' },
+            h('div', { class: 'row-head' }, h('strong', { class: 'what' }, cp.name), h('span', { class: `badge ${cp.status === 'OPEN' ? 'badge-pending_approval' : 'badge-closed'}` }, cp.status.toLowerCase()), h('span', { class: 'muted right' }, `#${cp.id}`)),
             h('p', { class: 'meta' }, `${cp.counts.certified} certified · ${cp.counts.revoked} revoked · ${cp.counts.pending} waiting · ${cp.counts.ended} ended early · ${cp.status === 'OPEN' ? `due ${relative(cp.due_at)}` : 'closed'}`)))) : null);
     view.replaceChildren(
-        h('p', { class: 'hint' }, 'Periodic access certification, as SOX, SOC 2 and ISO 27001 require. The control checks are evidence that the preventive controls held: they should all be zero and the chain intact.'),
         h('div', { class: 'kpis' },
             kpi(c.self_approvals, 'self-approvals', c.self_approvals > 0),
             kpi(c.active_grants_for_inactive_users, 'grants held by leavers', c.active_grants_for_inactive_users > 0),
             kpi(c.unreviewed_break_glass, 'unreviewed break-glass', c.unreviewed_break_glass > 0),
             kpi(c.audit_chain_valid ? 'intact' : 'broken', 'audit chain', !c.audit_chain_valid)),
-        h('div', { class: 'table-scroll' }, h('table', { class: 'catalog' },
-            h('thead', null, h('tr', null, ['Person', 'Active grants', 'Denied', 'Alerts', 'Recommendation'].map((x) => h('th', { scope: 'col' }, x)))),
-            h('tbody', null, r.users.map((u) => h('tr', null,
-                h('td', null, nameOf(u.user_id)),
-                h('td', null, u.active_grants.join(', ') || '-'),
-                h('td', null, String(u.denied_in_period)),
-                h('td', null, String(u.open_alerts)),
-                h('td', null, u.recommendation)))))),
+        table(['Person', 'Active grants', 'Denied', 'Alerts', 'Recommendation'], r.users.map((u) => {
+            const [verb, ...why] = u.recommendation.split(':');
+            const tone = { CERTIFY: 'active', INVESTIGATE: 'pending_approval', REVOKE: 'denied' }[verb] || 'closed';
+            return [h('span', { class: 'person' }, avatar(personById(u.user_id)), nameOf(u.user_id)), u.active_grants.join(', ') || 'None', String(u.denied_in_period), String(u.open_alerts),
+                h('span', null, h('span', { class: `badge badge-${tone}` }, verb.toLowerCase()), why.length ? h('span', { class: 'muted recommend' }, why.join(':').trim()) : null)];
+        })),
         recert);
 }
 
+// What policies/attributes.json and aegis.cedar say about each sensitivity level.
+const LADDER = [
+    { level: 'public', hours: 72, cleared: 'Everyone, interns included' },
+    { level: 'internal', hours: 24, cleared: 'Analysts, contractors and up' },
+    { level: 'confidential', hours: 8, cleared: 'Engineers, managers, auditors and up' },
+    { level: 'restricted', hours: 2, cleared: 'SREs, senior and security engineers, admins' },
+];
+
 async function renderCatalog() {
     const res = await api('GET', '/resources');
-    if (refused($('view-catalog'), res)) return;
+    if (refused($('body-catalog'), res)) return;
     const whatIf = h('div', { class: 'what-if' });
-    $('view-catalog').replaceChildren(
-        h('p', { class: 'hint' }, 'Decisions come from Cedar policies (policies/aegis.cedar), the policy language behind AWS Verified Permissions, running here as WebAssembly. Roles are cleared up to a sensitivity level (intern: public; analyst and contractor: internal; engineer, manager and auditor: confidential; SRE, senior engineer, security engineer and admin: restricted). Confidential and restricted resources with an owner stay within that department. Grants are capped at 72h, 24h, 8h and 2h by level.'),
-        h('table', { class: 'catalog' },
-            h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Resource'), h('th', { scope: 'col' }, 'Sensitivity'), h('th', { scope: 'col' }, 'Owner'))),
-            h('tbody', null, res.body.map((r) => h('tr', null, h('td', null, r.name), h('td', null, h('span', { class: `level level-${r.sensitivity_level}` }, r.sensitivity_level)), h('td', null, r.owner_department || '-'))))),
+    $('body-catalog').replaceChildren(
+        h('ol', { class: 'ladder' }, LADDER.map((l) => h('li', { class: `rung rung-${l.level}` },
+            h('h3', null, l.level), h('p', { class: 'cap' }, `${l.hours}h`, h('span', null, 'at most')),
+            h('p', { class: 'meta' }, l.cleared),
+            h('ul', null, res.body.filter((r) => r.sensitivity_level === l.level).map((r) => h('li', null, r.name, r.owner_department ? h('span', { class: 'muted' }, r.owner_department) : null)))))),
+        h('p', { class: 'hint' }, 'Confidential and restricted resources with an owner stay within that department, except for auditors and security. Restricted ones, break-glass and approving someone else also need a fresh one-time code.'),
         whatIf);
     await renderWhatIf(whatIf, res.body);
 }
@@ -719,7 +891,7 @@ function loadPeople() {
     if (current) current = people.find((p) => p.email === current.email) || current;
     if (current) {
         $('user').value = current.email;
-        $('who').textContent = describe(current);
+        showPerson();
     }
 }
 
@@ -742,7 +914,7 @@ async function renderDirectory() {
         [ENTERPRISE]: { department: NEW_HIRE.department, manager: { value: managerId(NEW_HIRE.manager) } },
     }), 'Jordan was provisioned over SCIM and can now sign in and request access.');
     const setActive = (u, active) => provision(() => {
-        if (!active && current && u.userName === current.email) $('result').replaceChildren();
+        if (!active && current && u.userName === current.email) clearDecision();
         return scimCall('PATCH', `/scim/v2/Users/${u.id}`, {
             schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
             Operations: [{ op: 'replace', value: { active } }],
@@ -751,25 +923,20 @@ async function renderDirectory() {
         ? `${u.displayName} was re-enabled. Their old grants stay revoked; they ask again.`
         : `${u.displayName} was deprovisioned. Aegis revoked their grants and cancelled pending requests.`);
 
-    $('view-directory').replaceChildren(
-        h('p', { class: 'hint' }, 'This tab plays your identity provider (Okta, Entra ID). It talks to Aegis only through SCIM 2.0 at /scim/v2, with its own provisioning token, never a person’s. Joiners, movers and leavers in the IdP go through the same lifecycle code as the admin API, so offboarding someone here revokes their access in Aegis at once - including live AWS sessions on the server.'),
+    $('body-directory').replaceChildren(
         h('div', { class: 'audit-tools' },
-            h('button', { type: 'button', class: 'secondary', disabled: hired, onclick: () => busy(hire) },
+            h('button', { type: 'button', class: 'primary', disabled: hired, onclick: () => busy(hire) },
                 hired ? 'Jordan Reyes is provisioned' : 'Hire Jordan Reyes (engineer, reports to Maya)')),
         lastScim ? h('details', { class: 'scim-last' },
             h('summary', null, `Last SCIM call: ${lastScim.method} ${lastScim.path} → ${lastScim.status}`),
             h('pre', null, JSON.stringify(lastScim.body ?? null, null, 2))) : '',
-        h('div', { class: 'table-scroll' }, h('table', { class: 'catalog' },
-            h('thead', null, h('tr', null, ['Person', 'Title', 'Department', 'Status', ''].map((x) => h('th', { scope: 'col' }, x)))),
-            h('tbody', null, users.map((u) => h('tr', null,
-                h('td', null, u.displayName, h('br'), h('span', { class: 'muted' }, u.userName)),
-                h('td', null, u.title),
-                h('td', null, u[ENTERPRISE].department),
-                h('td', null, badge(u.active ? 'active' : 'deactivated')),
-                h('td', null, h('button', {
-                    type: 'button', class: u.active ? 'danger' : 'secondary',
-                    onclick: () => busy(() => setActive(u, !u.active)),
-                }, u.active ? 'Offboard' : 'Re-enable'))))))));
+        table(['Person', 'Title', 'Department', 'Status', ''], users.map((u) => [
+            h('span', { class: 'person' }, avatar(people.find((p) => p.email === u.userName)), h('span', null, u.displayName, h('span', { class: 'muted' }, u.userName))),
+            u.title, u[ENTERPRISE].department, badge(u.active ? 'active' : 'deactivated'),
+            h('button', {
+                type: 'button', class: u.active ? 'danger' : 'secondary', 'aria-label': `${u.active ? 'Offboard' : 'Re-enable'} ${u.displayName}`,
+                onclick: () => busy(() => setActive(u, !u.active)),
+            }, u.active ? 'Offboard' : 'Re-enable')])));
 }
 
 // What-if: ask the real policy engine about a person and resource, optionally changed
@@ -778,7 +945,7 @@ async function renderWhatIf(box, resources) {
     const suite = await api('GET', '/policy/tests');
     if (suite.status === 403) {
         return box.replaceChildren(h('h3', null, 'What if…?'), h('p', { class: 'empty' }, 'Auditors and security engineers can ask the policy engine what-if questions here. ',
-            h('button', { type: 'button', class: 'link', onclick: () => signInAs('grace.kim').then(() => selectTab('tab-catalog')) }, 'Sign in as Grace Kim, the auditor'), '.'));
+            h('button', { type: 'button', class: 'link', onclick: () => signInAs('grace.kim') }, 'Continue as Grace Kim, the auditor'), '.'));
     }
     const s = suite.body;
     const select = (id, label, options, value) => h('label', { class: 'wi-field' }, h('span', { class: 'field-label' }, label),
@@ -829,11 +996,12 @@ async function renderWhatIf(box, resources) {
 }
 
 const RENDERERS = {
+    'tab-request': async () => {},
     'tab-requests': renderRequests, 'tab-approvals': renderApprovals, 'tab-grants': renderGrants,
     'tab-alerts': renderAlerts, 'tab-review': renderReview, 'tab-audit': renderAudit, 'tab-catalog': renderCatalog,
     'tab-directory': renderDirectory,
 };
-let activeTab = 'tab-requests';
+let activeTab = 'tab-request';
 
 async function refresh() {
     syncClock();
@@ -847,6 +1015,7 @@ async function refresh() {
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 
 function selectTab(id, focus = false) {
+    if (id !== activeTab) notice = null;
     activeTab = id;
     for (const tab of tabs) {
         const on = tab.id === id;
@@ -854,6 +1023,8 @@ function selectTab(id, focus = false) {
         tab.tabIndex = on ? 0 : -1;
         $(tab.getAttribute('aria-controls')).hidden = !on;
         if (on && focus) tab.focus();
+        // On a phone the pages are a strip that scrolls sideways.
+        if (on) tab.parentElement.scrollTo({ left: tab.offsetLeft - 16 });
     }
     return busy(refresh);
 }
@@ -861,7 +1032,7 @@ function selectTab(id, focus = false) {
 tabs.forEach((tab, i) => {
     tab.addEventListener('click', () => selectTab(tab.id));
     tab.addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
         if (e.key === 'Home' || e.key === 'End') {
             e.preventDefault();
             selectTab(tabs[e.key === 'Home' ? 0 : tabs.length - 1].id, true);
@@ -874,27 +1045,28 @@ tabs.forEach((tab, i) => {
 
 // ---------------------------------------------------------------- boot
 
-function bootStep(text) {
+function bootStep(text, part) {
     $('boot-step').textContent = text;
+    if (part) [...$('boot-bar').children].forEach((el, i) => { el.className = i < part - 1 ? 'on' : i === part - 1 ? 'now' : ''; });
 }
 
 async function boot() {
     $(USE_AUTH0 ? 'idp-auth0' : 'idp-builtin').setAttribute('aria-current', 'page');
-    bootStep('Loading Python…');
+    bootStep('Loading Python…', 1);
     const py = await loadPyodide({ indexURL: PYODIDE_URL });
 
-    bootStep('Installing FastAPI, Pydantic and SQLAlchemy…');
+    bootStep('Installing FastAPI, Pydantic and SQLAlchemy…', 2);
     const wheels = await (await fetch('wheels/manifest.json')).json();
     await py.loadPackage([...PYODIDE_PACKAGES, ...wheels.map((w) => new URL(`wheels/${w}`, location.href).href)], { messageCallback: () => {} });
 
-    bootStep('Loading the Cedar policy engine…');
+    bootStep('Loading the Cedar policy engine…', 3);
     // Cedar's official WebAssembly build (see build.sh); bridge.py forwards the evaluator's
     // policy calls to it through this function.
     const cedar = await import(new URL('cedar/cedar_wasm.js', location.href).href);
     await cedar.default({ module_or_path: new URL('cedar/cedar_wasm_bg.wasm', location.href) });
     globalThis.aegisCedar = (fn, arg) => JSON.stringify(cedar[fn](JSON.parse(arg)));
 
-    bootStep('Loading Aegis…');
+    bootStep('Loading Aegis…', 4);
     const files = await (await fetch('py/manifest.json')).json();
     const root = '/home/pyodide/aegis';
     await Promise.all(['bridge.py', ...files].map(async (file) => {
@@ -916,7 +1088,7 @@ async function boot() {
         py.runPython("import os; os.environ['AEGIS_DEMO_OIDC'] = demo_oidc");
     }
 
-    bootStep('Seeding people and resources…');
+    bootStep('Seeding people and resources…', 5);
     bridge = py.pyimport('bridge');
     loadPeople();
 
@@ -939,24 +1111,33 @@ async function boot() {
         if (!USE_AUTH0) tokens.clear();
         authenticators.clear();
         lastScim = null;
+        notice = null;
         loadPeople();
-        $('result').replaceChildren();
+        clearDecision();
         $('request-text').value = '';
         $('break-glass').checked = false;
         toast('Started over.');
         await signInAs('alice.chen');
+        await selectTab('tab-request');
     }));
     setInterval(() => {
         if (document.hidden) return;
         bridge.sweep();
+        // Don't redraw a form someone is filling in.
+        if (document.activeElement.closest('[role="tabpanel"] form')) return;
         busy(refresh);
     }, SWEEP_MS);
+    $('theme').addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('aegis-demo-theme', next); } catch { /* storage unavailable */ }
+    });
+    renderFlow();
     renderExamples();
     await signInAs('alice.chen');
 
     $('boot').hidden = true;
     $('app').hidden = false;
-    $('controls').hidden = false;
     document.documentElement.dataset.ready = 'true';
 }
 
