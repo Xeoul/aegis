@@ -15,6 +15,7 @@ from app import credentials, llm_parser, siem
 from app import scheduler as scheduler_module
 from app.config import settings
 from app.database import init_db
+from app.evaluator import load_policies
 from app.routers import access, approvals, audit, auth, certifications, governance, policy, scim, users
 from app.scheduler import create_scheduler
 
@@ -24,6 +25,7 @@ logger = logging.getLogger("aegis")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    load_policies()  # broken policies stop the app here, rather than failing the first request
     init_db()
     siem.configure()
     if settings.auth_mode == "dev":

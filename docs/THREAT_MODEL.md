@@ -60,7 +60,7 @@ threat is mitigated, and what is *not* mitigated.
 | Editing, deleting or reordering audit rows | HMAC-SHA256 hash chain keyed outside the DB. `/audit-logs/verify` reports the first broken link | `test_detects_edited_entry`, `test_detects_deleted_entry` |
 | Two writers forking the chain | UNIQUE `prev_hash`, plus an in-process lock | `app/audit.py` |
 | LLM output steering the decision | Output is schema-constrained, the resource snapped to the catalog, duration bounded. Cedar decides using attributes from the DB | `test_hijacked_llm_cannot_grant_beyond_policy` |
-| Policy files edited into an invalid state | Schema validation at startup; Aegis fails closed and won't start | `test_policies_validate_against_schema`, CI `security` job |
+| Policy files edited into an invalid state | Schema validation at startup; Aegis fails closed and won't start | `test_broken_policies_stop_the_app_from_starting`, `test_policies_validate_against_schema`, CI `security` job |
 | Request text breaking out of the prompt delimiters | Control characters stripped, `<`/`>` escaped | `test_request_text_cannot_break_out_of_prompt_tags` |
 
 ### Repudiation
