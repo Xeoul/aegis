@@ -1,7 +1,10 @@
 import cedarpy
 import pytest
+from fastapi.testclient import TestClient
 
+from app import evaluator
 from app.evaluator import POLICY_DIR, evaluate
+from app.main import app
 from app.models import Resource, SensitivityLevel, User
 from app.schemas import ParsedPolicy
 
@@ -124,3 +127,17 @@ def test_other_guardrails_deny_without_asking_for_step_up():
     result = evaluate(intern, _res(SensitivityLevel.RESTRICTED), _policy())
     assert result.decision == "DENY" and not result.step_up_required
     assert "mfa-required" not in result.policy_ids and "clearance" in result.policy_ids
+
+
+def test_broken_policies_stop_the_app_from_starting(tmp_path, monkeypatch):
+    for f in POLICY_DIR.iterdir():
+        (tmp_path / f.name).write_text(f.read_text())
+    policies = tmp_path / "aegis.cedar"
+    policies.write_text(policies.read_text().replace("principal.role.clearance", "principal.role.clearence"))
+    monkeypatch.setattr(evaluator, "POLICY_DIR", tmp_path)
+    evaluator.load_policies.cache_clear()
+    try:
+        with pytest.raises(evaluator.PolicyError), TestClient(app):
+            pass
+    finally:
+        evaluator.load_policies.cache_clear()
