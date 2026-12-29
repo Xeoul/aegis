@@ -5,5 +5,5 @@ pydantic[email]>=2.14.0
 apscheduler>=3.11.3,<4
 anthropic>=1.9
 pyjwt[crypto]>=2.15.0
-cedarpy>=4.12.1
+cedarpy>=4.12.3
 boto3>=1.43.111
